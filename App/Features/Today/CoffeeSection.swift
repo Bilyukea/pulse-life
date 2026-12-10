@@ -7,6 +7,13 @@ struct CoffeeSection: View {
     let stamp: Date
 
     @Environment(\.modelContext) private var context
+    @AppStorage(Prefs.caffeineLimit) private var limit = Prefs.defaultCaffeineLimit
+    @AppStorage(Prefs.coffeeCutoffHour) private var cutoff = Prefs.defaultCoffeeCutoff
+
+    private var lateCup: Bool {
+        guard let last = entries.map(\.date).max() else { return false }
+        return Calendar.current.component(.hour, from: last) >= cutoff
+    }
 
     private var cups: Double { entries.reduce(0) { $0 + $1.cups } }
     private var caffeine: Double { entries.reduce(0) { $0 + $1.caffeineMg } }
@@ -27,6 +34,13 @@ struct CoffeeSection: View {
                     Label("Чашка", systemImage: "plus")
                 }
                 .buttonStyle(.bordered)
+            }
+            if caffeine > Double(limit) {
+                Label("Больше \(limit) мг кофеина за день", systemImage: "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(.orange)
+            } else if lateCup {
+                Label("Кофе после \(cutoff):00 может ухудшить сон", systemImage: "moon.zzz")
+                    .font(.footnote).foregroundStyle(.orange)
             }
             ForEach(entries) { entry in
                 HStack {

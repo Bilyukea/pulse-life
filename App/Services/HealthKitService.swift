@@ -32,6 +32,9 @@ final class HealthKitService: ObservableObject {
     private let activeEnergy = HKQuantityType(.activeEnergyBurned)
     private let basalEnergy = HKQuantityType(.basalEnergyBurned)
     private let stepCount = HKQuantityType(.stepCount)
+    private let bodyFat = HKQuantityType(.bodyFatPercentage)
+    private let leanMass = HKQuantityType(.leanBodyMass)
+    private let sleep = HKCategoryType(.sleepAnalysis)
 
     private var writeTypes: [HKQuantityType] { [energy, protein, fat, carbs, water, caffeine] }
 
@@ -39,8 +42,10 @@ final class HealthKitService: ObservableObject {
 
     func requestAuthorization() async {
         guard isAvailable else { return }
-        let share: Set<HKSampleType> = [energy, protein, fat, carbs, water, caffeine, HKObjectType.workoutType()]
-        let read: Set<HKObjectType> = [bodyMass, activeEnergy, basalEnergy, stepCount, HKObjectType.workoutType()]
+        let share: Set<HKSampleType> = [energy, protein, fat, carbs, water, caffeine, HKObjectType.workoutType(),
+                                        bodyMass, bodyFat, leanMass]
+        let read: Set<HKObjectType> = [bodyMass, activeEnergy, basalEnergy, stepCount, HKObjectType.workoutType(),
+                                       bodyFat, leanMass, sleep]
         try? await store.requestAuthorization(toShare: share, read: read)
     }
 
@@ -178,4 +183,140 @@ final class HealthKitService: ObservableObject {
             // «Здоровье» — копия; журнал в приложении уже сохранён.
         }
     }
+
+    // MARK: Состав тела
+
+    /// Значения за `days` дней: вес в кг или процент жира (0–100).
+    func series(_ kind: BodySeries, days: Int) async -> [WeightPoint] {
+        guard isAvailable else { return [] }
+        let type = kind == .weight ? bodyMass : bodyFat
+        let unit: HKUnit = kind == .weight ? .gramUnit(with: .kilo) : .percent()
+        let factor = kind == .weight ? 1.0 : 100.0
+        let from = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: from, end: nil)
+        let store = self.store
+        let samples: [HKQuantitySample] = await withCheckedContinuation { continuation in
+            let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
+            let query = HKSampleQuery(sampleType: type, predicate: predicate,
+                                      limit: HKObjectQueryNoLimit, sortDescriptors: [sort]) { _, result, _ in
+                continuation.resume(returning: (result as? [HKQuantitySample]) ?? [])
+            }
+            store.execute(query)
+        }
+        return samples.map { WeightPoint(date: $0.startDate, kg: $0.quantity.doubleValue(for: unit) * factor) }
+    }
+
+    enum BodySeries { case weight, fatPercent }
+
+    /// Взвешивание с весов: вес, процент жира и сухая масса.
+    func saveScaleReading(date: Date, weight: Double, fatPercent: Double?, leanKg: Double?) {
+        var samples: [HKObject] = [
+            HKQuantitySample(type: bodyMass, quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: weight),
+                             start: date, end: date)
+        ]
+        if let fatPercent {
+            samples.append(HKQuantitySample(type: bodyFat,
+                                            quantity: HKQuantity(unit: .percent(), doubleValue: fatPercent / 100),
+                                            start: date, end: date))
+        }
+        if let leanKg {
+            samples.append(HKQuantitySample(type: leanMass,
+                                            quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: leanKg),
+                                            start: date, end: date))
+        }
+        save(samples)
+    }
+
+    // MARK: Сон
+
+    /// Ночи за `days` дней. Записи разных источников (часы, iPhone) объединяются без двойного счёта.
+    func sleepNights(days: Int) async -> [SleepNight] {
+        guard isAvailable else { return [] }
+        let from = Calendar.current.date(byAdding: .day, value: -days - 1, to: Day.start()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: from, end: nil)
+        let type = sleep
+        let store = self.store
+        let samples: [HKCategorySample] = await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(sampleType: type, predicate: predicate,
+                                      limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, result, _ in
+                continuation.resume(returning: (result as? [HKCategorySample]) ?? [])
+            }
+            store.execute(query)
+        }
+        return SleepNight.build(from: samples)
+    }
+}
+
+/// Одна ночь сна. `day` — день пробуждения.
+struct SleepNight: Identifiable {
+    var day: Date
+    var asleep: TimeInterval = 0
+    var inBed: TimeInterval = 0
+    var awake: TimeInterval = 0
+    var core: TimeInterval = 0
+    var deep: TimeInterval = 0
+    var rem: TimeInterval = 0
+    var start: Date?
+    var end: Date?
+
+    var id: Date { day }
+    var hasStages: Bool { core + deep + rem > 0 }
+
+    static func build(from samples: [HKCategorySample]) -> [SleepNight] {
+        // Сон, закончившийся до 18:00, относится к этому дню; позже — к следующему.
+        func key(_ sample: HKCategorySample) -> Date {
+            Calendar.current.startOfDay(for: sample.endDate.addingTimeInterval(6 * 3600))
+        }
+        var groups: [Date: [HKCategorySample]] = [:]
+        for sample in samples { groups[key(sample), default: []].append(sample) }
+
+        return groups.map { entry -> SleepNight in
+            let day = entry.key
+            let items = entry.value
+            func intervals(_ values: Set<Int>) -> [(Date, Date)] {
+                items.filter { values.contains($0.value) }.map { ($0.startDate, $0.endDate) }
+            }
+            let asleepValues: Set<Int> = [
+                HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
+                HKCategoryValueSleepAnalysis.asleepCore.rawValue,
+                HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
+                HKCategoryValueSleepAnalysis.asleepREM.rawValue,
+            ]
+            let asleepIntervals = intervals(asleepValues)
+            var night = SleepNight(day: day)
+            night.asleep = unionLength(asleepIntervals)
+            night.inBed = unionLength(intervals([HKCategoryValueSleepAnalysis.inBed.rawValue]))
+            night.awake = unionLength(intervals([HKCategoryValueSleepAnalysis.awake.rawValue]))
+            night.core = unionLength(intervals([HKCategoryValueSleepAnalysis.asleepCore.rawValue]))
+            night.deep = unionLength(intervals([HKCategoryValueSleepAnalysis.asleepDeep.rawValue]))
+            night.rem = unionLength(intervals([HKCategoryValueSleepAnalysis.asleepREM.rawValue]))
+            night.start = asleepIntervals.map { $0.0 }.min()
+            night.end = asleepIntervals.map { $0.1 }.max()
+            return night
+        }
+        .filter { $0.asleep > 0 || $0.inBed > 0 }
+        .sorted { $0.day < $1.day }
+    }
+
+    /// Длина объединения интервалов: перекрывающиеся записи считаются один раз.
+    private static func unionLength(_ intervals: [(Date, Date)]) -> TimeInterval {
+        let sorted = intervals.sorted { $0.0 < $1.0 }
+        var total: TimeInterval = 0
+        var current: (Date, Date)?
+        for interval in sorted {
+            if let open = current, interval.0 <= open.1 {
+                current = (open.0, max(open.1, interval.1))
+            } else {
+                if let open = current { total += open.1.timeIntervalSince(open.0) }
+                current = interval
+            }
+        }
+        if let open = current { total += open.1.timeIntervalSince(open.0) }
+        return total
+    }
+}
+
+func formatHours(_ seconds: TimeInterval) -> String {
+    let minutes = Int((seconds / 60).rounded())
+    return "\(minutes / 60) ч \(String(format: "%02d", minutes % 60)) мин"
 }

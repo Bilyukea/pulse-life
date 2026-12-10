@@ -12,6 +12,8 @@ enum MainStore {
 struct PulseLifeApp: App {
     init() {
         WatchImporter.start()
+        ScaleImporter.start()
+        NotificationService.reschedule()
     }
 
     var body: some Scene {
@@ -30,8 +32,12 @@ struct RootView: View {
         TabView {
             TodayView()
                 .tabItem { Label("Сегодня", systemImage: "sun.max") }
+            AnalyticsView()
+                .tabItem { Label("Аналитика", systemImage: "chart.xyaxis.line") }
             WorkoutsView()
                 .tabItem { Label("Тренировки", systemImage: "figure.run") }
+            ShoppingView()
+                .tabItem { Label("Покупки", systemImage: "cart") }
             SettingsView(storeMode: storeMode)
                 .tabItem { Label("Настройки", systemImage: "gearshape") }
         }

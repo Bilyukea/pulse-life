@@ -58,6 +58,8 @@ private struct DayContent: View {
     @Query private var coffee: [CaffeineEntry]
     @Query(sort: \DailyGoal.updatedAt, order: .reverse) private var goals: [DailyGoal]
 
+    @AppStorage(Prefs.waterButton1) private var water1 = Prefs.defaultWater1
+    @AppStorage(Prefs.waterButton2) private var water2 = Prefs.defaultWater2
     @State private var addMeal: MealType?
     @State private var editing: FoodEntry?
 
@@ -103,6 +105,7 @@ private struct DayContent: View {
             waterSection
             CoffeeSection(entries: coffee, stamp: stamp)
             if Calendar.current.isDateInToday(day) {
+                SleepSection()
                 ActivitySection(eaten: food.reduce(0) { $0 + $1.kcal })
             }
             WeightSection()
@@ -130,8 +133,8 @@ private struct DayContent: View {
                     Text("цель \(Int(goalWater)) мл").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("+250") { addWater(250) }.buttonStyle(.bordered)
-                Button("+500") { addWater(500) }.buttonStyle(.bordered)
+                Button("+\(water1)") { addWater(Double(water1)) }.buttonStyle(.bordered)
+                Button("+\(water2)") { addWater(Double(water2)) }.buttonStyle(.bordered)
             }
             ProgressView(value: min(waterMl / max(goalWater, 1), 1)).tint(.cyan)
             if let last = water.last {

@@ -30,6 +30,8 @@ private struct ChartPoint: Identifiable {
 
 private struct TreadmillDetail: View {
     let summary: TreadmillSummary
+    @AppStorage(Prefs.z2Low) private var z2Low = Prefs.defaultZ2Low
+    @AppStorage(Prefs.z2High) private var z2High = Prefs.defaultZ2High
 
     /// Скорость и наклон ступеньками до конца тренировки.
     private var modePoints: [ChartPoint] {
@@ -58,9 +60,9 @@ private struct TreadmillDetail: View {
             if !summary.hr.isEmpty {
                 Section("Пульс") {
                     Chart {
-                        RuleMark(y: .value("Z2 низ", 125)).foregroundStyle(.green.opacity(0.5))
+                        RuleMark(y: .value("Z2 низ", z2Low)).foregroundStyle(.green.opacity(0.5))
                             .lineStyle(StrokeStyle(lineWidth: 1, dash: [4]))
-                        RuleMark(y: .value("Z2 верх", 140)).foregroundStyle(.green.opacity(0.5))
+                        RuleMark(y: .value("Z2 верх", z2High)).foregroundStyle(.green.opacity(0.5))
                             .lineStyle(StrokeStyle(lineWidth: 1, dash: [4]))
                         ForEach(summary.hr) { point in
                             LineMark(x: .value("Минута", point.t / 60), y: .value("Пульс", point.bpm))

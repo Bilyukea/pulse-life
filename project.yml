@@ -9,7 +9,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.0"
+    MARKETING_VERSION: "0.4.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: 58LW6TK43C
@@ -34,9 +34,10 @@ targets:
           - UIInterfaceOrientationPortrait
         UIBackgroundModes:
           - remote-notification
-        NSHealthShareUsageDescription: Приложение читает вес, активность, сон и тренировки, чтобы показывать баланс дня и графики.
-        NSHealthUpdateUsageDescription: Приложение записывает в Здоровье еду, воду, кофеин и тренировки.
+        NSHealthShareUsageDescription: Приложение читает вес, состав тела, активность, сон и тренировки, чтобы показывать баланс дня, сон и графики.
+        NSHealthUpdateUsageDescription: Приложение записывает в Здоровье еду, воду, кофеин, тренировки и взвешивания с весов.
         NSCameraUsageDescription: Камера нужна для сканирования штрихкодов, этикеток и чеков.
+        NSBluetoothAlwaysUsageDescription: Bluetooth нужен, чтобы получать вес и состав тела с весов Xiaomi напрямую.
     entitlements:
       path: Config/iOS.entitlements
       properties:

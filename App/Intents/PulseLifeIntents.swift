@@ -139,6 +139,29 @@ struct LogFavoriteIntent: AppIntent {
     }
 }
 
+struct AddShoppingItemIntent: AppIntent {
+    static let title: LocalizedStringResource = "Добавить в список покупок"
+    static let description = IntentDescription("Добавляет товар в список покупок Pulse Life.")
+
+    @Parameter(title: "Товар")
+    var name: String
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Добавить \(\.$name) в список покупок")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let context = MainStore.shared.container.mainContext
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        context.insert(ShoppingItem(name: trimmed.prefix(1).uppercased() + trimmed.dropFirst()))
+        try? context.save()
+        let count = (try? context.fetchCount(FetchDescriptor<ShoppingItem>(
+            predicate: #Predicate { $0.isBought == false }))) ?? 0
+        return .result(dialog: "Добавил «\(trimmed)». В списке \(count) поз.")
+    }
+}
+
 struct PulseLifeShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -166,5 +189,13 @@ struct PulseLifeShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Избранное",
             systemImageName: "star.fill")
+        AppShortcut(
+            intent: AddShoppingItemIntent(),
+            phrases: [
+                "Добавь в список покупок \(.applicationName)",
+                "Добавь покупку в \(.applicationName)",
+            ],
+            shortTitle: "Список покупок",
+            systemImageName: "cart.badge.plus")
     }
 }
