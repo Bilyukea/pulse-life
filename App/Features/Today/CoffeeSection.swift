@@ -1,29 +1,6 @@
 import SwiftUI
 import SwiftData
 
-/// Напитки и типичное содержание кофеина в одной чашке.
-enum CoffeeDrink: String, CaseIterable, Identifiable {
-    case espresso = "Эспрессо"
-    case doubleEspresso = "Двойной эспрессо"
-    case americano = "Американо"
-    case cappuccino = "Капучино"
-    case latte = "Латте"
-    case filter = "Фильтр"
-    case instant = "Растворимый"
-
-    var id: String { rawValue }
-
-    var caffeineMg: Double {
-        switch self {
-        case .espresso, .cappuccino, .latte: return 65
-        case .doubleEspresso: return 130
-        case .americano: return 95
-        case .filter: return 120
-        case .instant: return 60
-        }
-    }
-}
-
 struct CoffeeSection: View {
     let entries: [CaffeineEntry]
     /// Время, которым помечается новая чашка.
@@ -69,13 +46,13 @@ struct CoffeeSection: View {
     private func add(_ drink: CoffeeDrink) {
         let entry = CaffeineEntry(drink: drink.rawValue, caffeineMg: drink.caffeineMg, date: stamp)
         context.insert(entry)
-        try? context.save()
+        SnapshotService.refresh()
         HealthKitService.shared.saveCaffeine(uid: entry.uid, milligrams: entry.caffeineMg, date: entry.date)
     }
 
     private func delete(_ entry: CaffeineEntry) {
         HealthKitService.shared.delete(uid: entry.uid)
         context.delete(entry)
-        try? context.save()
+        SnapshotService.refresh()
     }
 }

@@ -14,6 +14,10 @@ final class HealthKitService: ObservableObject {
 
     /// Вес за последние 30 дней, от старых к новым.
     @Published private(set) var weights: [WeightPoint] = []
+    /// Активность за сегодня.
+    @Published private(set) var activeKcal: Double = 0
+    @Published private(set) var basalKcal: Double = 0
+    @Published private(set) var steps: Double = 0
 
     private let store = HKHealthStore()
     private static let idKey = "PulseLifeEntryID"
@@ -25,6 +29,9 @@ final class HealthKitService: ObservableObject {
     private let water = HKQuantityType(.dietaryWater)
     private let caffeine = HKQuantityType(.dietaryCaffeine)
     private let bodyMass = HKQuantityType(.bodyMass)
+    private let activeEnergy = HKQuantityType(.activeEnergyBurned)
+    private let basalEnergy = HKQuantityType(.basalEnergyBurned)
+    private let stepCount = HKQuantityType(.stepCount)
 
     private var writeTypes: [HKQuantityType] { [energy, protein, fat, carbs, water, caffeine] }
 
@@ -32,8 +39,8 @@ final class HealthKitService: ObservableObject {
 
     func requestAuthorization() async {
         guard isAvailable else { return }
-        let share: Set<HKSampleType> = [energy, protein, fat, carbs, water, caffeine]
-        let read: Set<HKObjectType> = [bodyMass]
+        let share: Set<HKSampleType> = [energy, protein, fat, carbs, water, caffeine, HKObjectType.workoutType()]
+        let read: Set<HKObjectType> = [bodyMass, activeEnergy, basalEnergy, stepCount, HKObjectType.workoutType()]
         try? await store.requestAuthorization(toShare: share, read: read)
     }
 
@@ -126,5 +133,49 @@ final class HealthKitService: ObservableObject {
         let before = weights.filter { $0.date >= twoWeeksAgo && $0.date < weekAgo }.map(\.kg)
         guard !recent.isEmpty, !before.isEmpty else { return nil }
         return recent.reduce(0, +) / Double(recent.count) - before.reduce(0, +) / Double(before.count)
+    }
+
+    // MARK: Активность
+
+    func loadActivity() async {
+        guard isAvailable else { return }
+        async let active = todaySum(activeEnergy, unit: .kilocalorie())
+        async let basal = todaySum(basalEnergy, unit: .kilocalorie())
+        async let walked = todaySum(stepCount, unit: .count())
+        let (a, b, s) = await (active, basal, walked)
+        await MainActor.run {
+            self.activeKcal = a
+            self.basalKcal = b
+            self.steps = s
+        }
+    }
+
+    private func todaySum(_ type: HKQuantityType, unit: HKUnit) async -> Double {
+        let predicate = HKQuery.predicateForSamples(withStart: Day.start(), end: Date())
+        let store = self.store
+        return await withCheckedContinuation { continuation in
+            let query = HKStatisticsQuery(quantityType: type, quantitySamplePredicate: predicate,
+                                          options: .cumulativeSum) { _, statistics, _ in
+                continuation.resume(returning: statistics?.sumQuantity()?.doubleValue(for: unit) ?? 0)
+            }
+            store.execute(query)
+        }
+    }
+
+    // MARK: Силовая тренировка
+
+    func saveStrengthWorkout(start: Date, end: Date) async {
+        guard isAvailable else { return }
+        let configuration = HKWorkoutConfiguration()
+        configuration.activityType = .traditionalStrengthTraining
+        configuration.locationType = .indoor
+        let builder = HKWorkoutBuilder(healthStore: store, configuration: configuration, device: .local())
+        do {
+            try await builder.beginCollection(at: start)
+            try await builder.endCollection(at: end)
+            _ = try await builder.finishWorkout()
+        } catch {
+            // «Здоровье» — копия; журнал в приложении уже сохранён.
+        }
     }
 }

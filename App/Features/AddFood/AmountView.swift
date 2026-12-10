@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftData
-import WidgetKit
 
 /// Количество, приём пищи и время. Работает и для новой записи, и для правки существующей.
 struct AmountView: View {
@@ -119,7 +118,7 @@ struct AmountView: View {
         }
         try? context.save()
         HealthKitService.shared.saveFood(target)
-        WidgetCenter.shared.reloadAllTimelines()
+        SnapshotService.refresh()
         onDone()
     }
 }

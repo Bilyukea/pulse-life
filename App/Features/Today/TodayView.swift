@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftData
-import WidgetKit
 
 struct TodayView: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -103,6 +102,9 @@ private struct DayContent: View {
 
             waterSection
             CoffeeSection(entries: coffee, stamp: stamp)
+            if Calendar.current.isDateInToday(day) {
+                ActivitySection(eaten: food.reduce(0) { $0 + $1.kcal })
+            }
             WeightSection()
         }
         .sheet(item: $addMeal) { meal in
@@ -176,7 +178,7 @@ private struct DayContent: View {
 
     private func saveAndRefresh() {
         try? context.save()
-        WidgetCenter.shared.reloadAllTimelines()
+        SnapshotService.refresh()
     }
 }
 

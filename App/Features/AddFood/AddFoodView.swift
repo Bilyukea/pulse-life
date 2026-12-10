@@ -289,6 +289,7 @@ struct AddFoodView: View {
                         .swipeActions(edge: .leading) {
                             Button {
                                 product.isFavorite.toggle()
+                                SnapshotService.refresh()
                             } label: {
                                 Image(systemName: product.isFavorite ? "star.slash" : "star")
                             }

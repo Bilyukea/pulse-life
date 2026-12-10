@@ -1,38 +1,40 @@
 import SwiftUI
-import SwiftData
 
 @main
 struct PulseLifeWatchApp: App {
-    // На часах база своя; обмен с телефоном — через WatchConnectivity (этап 2).
-    private let store = Store.make(cloud: false, shared: false)
+    @StateObject private var workout = WorkoutManager()
+    @StateObject private var state = WatchState.shared
+
+    init() {
+        WatchLink.shared.onContext = { context in
+            WatchState.shared.apply(context: context)
+        }
+        WatchLink.shared.activate()
+    }
 
     var body: some Scene {
         WindowGroup {
-            WatchHomeView()
+            WatchRootView()
+                .environmentObject(workout)
+                .environmentObject(state)
         }
-        .modelContainer(store.container)
     }
 }
 
-struct WatchHomeView: View {
-    @Environment(\.modelContext) private var context
-    @Query private var water: [WaterEntry]
-
-    init() {
-        let from = Day.start(), to = Day.end()
-        _water = Query(filter: #Predicate<WaterEntry> { $0.date >= from && $0.date < to })
-    }
-
-    private var total: Double { water.reduce(0) { $0 + $1.milliliters } }
+struct WatchRootView: View {
+    @EnvironmentObject var workout: WorkoutManager
 
     var body: some View {
-        VStack(spacing: 8) {
-            Label("Вода", systemImage: "drop.fill").foregroundStyle(.cyan)
-            Text("\(Int(total)) мл").font(.title2.bold())
-            HStack {
-                Button("+250") { context.insert(WaterEntry(milliliters: 250)) }
-                Button("+500") { context.insert(WaterEntry(milliliters: 500)) }
+        if workout.isRunning {
+            SessionView()
+        } else if let summary = workout.summary {
+            SummaryView(runner: summary)
+        } else {
+            TabView {
+                QuickLogView()
+                StartView()
             }
+            .tabViewStyle(.verticalPage)
         }
     }
 }

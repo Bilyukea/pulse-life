@@ -155,3 +155,59 @@ final class DailyGoal {
         self.updatedAt = Date()
     }
 }
+
+/// Программа дорожки. Шаги хранятся в JSON, чтобы структуру программ можно было менять без миграций.
+@Model
+final class ProgramRecord {
+    var programID: String = UUID().uuidString
+    var title: String = ""
+    var subtitle: String = ""
+    var stepsData: Data = Data()
+    var sortIndex: Int = 0
+    var updatedAt: Date = Date()
+
+    init(program: TreadmillProgram, sortIndex: Int) {
+        self.sortIndex = sortIndex
+        update(program)
+    }
+
+    var program: TreadmillProgram? {
+        guard let steps = try? JSONDecoder().decode([ProgramStep].self, from: stepsData) else { return nil }
+        return TreadmillProgram(id: programID, title: title, subtitle: subtitle, steps: steps)
+    }
+
+    func update(_ program: TreadmillProgram) {
+        programID = program.id
+        title = program.title
+        subtitle = program.subtitle
+        stepsData = (try? JSONEncoder().encode(program.steps)) ?? Data()
+        updatedAt = Date()
+    }
+}
+
+/// Запись журнала тренировок: дорожка (с часов) или силовая (с телефона).
+@Model
+final class WorkoutLog {
+    var uid: String = UUID().uuidString
+    /// "treadmill" или "strength"
+    var kindRaw: String = "treadmill"
+    var title: String = ""
+    var start: Date = Date()
+    var duration: Double = 0
+    var avgHR: Double = 0
+    var maxHR: Double = 0
+    /// TreadmillSummary или StrengthSession в JSON.
+    var detailData: Data = Data()
+
+    init(kind: String, title: String, start: Date, duration: Double) {
+        self.kindRaw = kind
+        self.title = title
+        self.start = start
+        self.duration = duration
+    }
+
+    var isStrength: Bool { kindRaw == "strength" }
+
+    var treadmill: TreadmillSummary? { try? JSONDecoder().decode(TreadmillSummary.self, from: detailData) }
+    var strength: StrengthSession? { try? JSONDecoder().decode(StrengthSession.self, from: detailData) }
+}

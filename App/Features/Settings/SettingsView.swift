@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftData
-import WidgetKit
 
 struct SettingsView: View {
     let storeMode: Store.Mode
@@ -73,7 +72,7 @@ private struct GoalEditor: View {
         }
         .onChange(of: value.wrappedValue) { _, _ in
             goal.updatedAt = Date()
-            WidgetCenter.shared.reloadAllTimelines()
+            SnapshotService.refresh()
         }
     }
 }
