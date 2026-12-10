@@ -6,6 +6,7 @@ struct SettingsView: View {
     let storeMode: Store.Mode
     @Environment(\.modelContext) private var context
     @Query(sort: \DailyGoal.updatedAt, order: .reverse) private var goals: [DailyGoal]
+    @AppStorage(USDAClient.keyDefaultsName) private var usdaKey = ""
 
     var body: some View {
         NavigationStack {
@@ -29,6 +30,15 @@ struct SettingsView: View {
                     Text("Данные")
                 } footer: {
                     Text("Еда, вода и кофеин записываются в «Здоровье», вес читается оттуда. Если запрос не появляется, откройте Настройки → Здоровье → Доступ к данным → Pulse Life.")
+                }
+                Section {
+                    TextField("Свой ключ USDA (необязательно)", text: $usdaKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("Поиск продуктов")
+                } footer: {
+                    Text("Без ключа используется общий бесплатный ключ USDA — до 30 поисков в час. Свой ключ бесплатно выдают на api.data.gov/signup. Позже поиск переедет на собственный сервер.")
                 }
                 Section("О приложении") {
                     LabeledContent("Версия", value: Self.version)
