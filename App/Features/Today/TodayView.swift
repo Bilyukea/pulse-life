@@ -6,25 +6,64 @@ struct TodayView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var day = Day.start()
 
+    private var isToday: Bool { Calendar.current.isDateInToday(day) }
+
+    private var title: String {
+        if isToday { return "Сегодня" }
+        if Calendar.current.isDateInYesterday(day) { return "Вчера" }
+        return day.formatted(.dateTime.day().month(.wide))
+    }
+
     var body: some View {
         NavigationStack {
             DayContent(day: day)
-                .navigationTitle("Сегодня")
+                .id(day)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { shift(-1) } label: { Image(systemName: "chevron.left") }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { shift(1) } label: { Image(systemName: "chevron.right") }
+                            .disabled(isToday)
+                    }
+                }
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { day = Day.start() }   // после полуночи показываем новый день
+        .onChange(of: scenePhase) { old, phase in
+            // Приложение открыли на следующий день — показываем новый день,
+            // если до этого был открыт «сегодняшний».
+            if phase == .active, old != .active, Calendar.current.isDateInYesterday(day) {
+                day = Day.start()
+            }
+        }
+        .task {
+            await HealthKitService.shared.requestAuthorization()
+            await HealthKitService.shared.loadWeights()
+        }
+    }
+
+    private func shift(_ days: Int) {
+        if let next = Calendar.current.date(byAdding: .day, value: days, to: day), next <= Day.start() {
+            day = next
         }
     }
 }
 
 private struct DayContent: View {
+    let day: Date
+
     @Environment(\.modelContext) private var context
     @Query private var food: [FoodEntry]
     @Query private var water: [WaterEntry]
     @Query private var coffee: [CaffeineEntry]
     @Query(sort: \DailyGoal.updatedAt, order: .reverse) private var goals: [DailyGoal]
 
+    @State private var addMeal: MealType?
+    @State private var editing: FoodEntry?
+
     init(day: Date) {
+        self.day = day
         let from = day
         let to = Day.end(of: day)
         _food = Query(filter: #Predicate<FoodEntry> { $0.date >= from && $0.date < to },
@@ -35,118 +74,212 @@ private struct DayContent: View {
                         sort: \CaffeineEntry.date)
     }
 
-    private var goalKcal: Double { goals.first?.kcal ?? 2200 }
-    private var goalProtein: Double { goals.first?.protein ?? 140 }
-    private var goalFat: Double { goals.first?.fat ?? 70 }
-    private var goalCarbs: Double { goals.first?.carbs ?? 240 }
     private var goalWater: Double { goals.first?.waterMl ?? 2500 }
-
-    private var kcal: Double { food.reduce(0) { $0 + $1.kcal } }
-    private var protein: Double { food.reduce(0) { $0 + $1.protein } }
-    private var fat: Double { food.reduce(0) { $0 + $1.fat } }
-    private var carbs: Double { food.reduce(0) { $0 + $1.carbs } }
     private var waterMl: Double { water.reduce(0) { $0 + $1.milliliters } }
-    private var cups: Double { coffee.reduce(0) { $0 + $1.cups } }
-    private var caffeine: Double { coffee.reduce(0) { $0 + $1.caffeineMg } }
+
+    /// Время для новой записи воды и кофе: сейчас, а для прошлых дней — полдень того дня.
+    private var stamp: Date {
+        if Calendar.current.isDateInToday(day) { return Date() }
+        return Calendar.current.date(byAdding: .hour, value: 12, to: day) ?? day
+    }
 
     var body: some View {
         List {
+            SummarySection(food: food, goal: goals.first)
+
+            ForEach(MealType.allCases) { meal in
+                MealSection(
+                    meal: meal,
+                    entries: food.filter { $0.mealRaw == meal.rawValue },
+                    onAdd: { addMeal = meal },
+                    onRepeat: { repeatYesterday(meal: meal) },
+                    onEdit: { editing = $0 },
+                    onDelete: delete)
+            }
+
             Section {
-                HStack(spacing: 20) {
-                    Ring(value: kcal, goal: goalKcal, color: .red, lineWidth: 12) {
-                        VStack(spacing: 0) {
-                            Text("\(Int(max(goalKcal - kcal, 0)))").font(.title2.bold())
-                            Text("ккал осталось").font(.caption2).foregroundStyle(.secondary)
+                Button("Повторить весь вчерашний день") { repeatYesterday(meal: nil) }
+            }
+
+            waterSection
+            CoffeeSection(entries: coffee, stamp: stamp)
+            WeightSection()
+        }
+        .sheet(item: $addMeal) { meal in
+            AddFoodView(day: day, meal: meal)
+        }
+        .sheet(item: $editing) { entry in
+            NavigationStack {
+                AmountView(entry: entry) { editing = nil }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Отмена") { editing = nil }
                         }
                     }
-                    .frame(width: 120, height: 120)
-                    VStack(alignment: .leading, spacing: 10) {
-                        MacroBar(title: "Белки", value: protein, goal: goalProtein, color: .blue)
-                        MacroBar(title: "Жиры", value: fat, goal: goalFat, color: .orange)
-                        MacroBar(title: "Углеводы", value: carbs, goal: goalCarbs, color: .green)
-                    }
-                }
-                .padding(.vertical, 6)
-            }
-
-            Section("Вода") {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text("\(Int(waterMl)) мл").font(.title3.bold())
-                        Text("цель \(Int(goalWater)) мл").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("+250") { addWater(250) }.buttonStyle(.bordered)
-                    Button("+500") { addWater(500) }.buttonStyle(.bordered)
-                }
-                ProgressView(value: min(waterMl / max(goalWater, 1), 1)).tint(.cyan)
-                if let last = water.last {
-                    Button("Отменить последнюю (\(Int(last.milliliters)) мл)", role: .destructive) {
-                        context.delete(last)
-                        refreshWidgets()
-                    }
-                    .font(.footnote)
-                }
-            }
-
-            Section("Кофе") {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text("\(cups.formatted()) чашек").font(.title3.bold())
-                        Text("\(Int(caffeine)) мг кофеина" + lastCupText)
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("+ чашка") {
-                        context.insert(CaffeineEntry(drink: "Эспрессо", caffeineMg: 80))
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-
-            Section("Приёмы пищи") {
-                if food.isEmpty {
-                    Text("Пока ничего не записано. Добавление еды появится в следующей сборке.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    ForEach(food) { entry in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(entry.product?.name ?? "Без названия")
-                                Text("\(entry.meal.title), \(entry.date.formatted(date: .omitted, time: .shortened))")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text("\(Int(entry.kcal)) ккал").foregroundStyle(.secondary)
-                        }
-                    }
-                }
             }
         }
     }
 
-    private var lastCupText: String {
-        guard let last = coffee.last else { return "" }
-        return ", последняя в \(last.date.formatted(date: .omitted, time: .shortened))"
+    private var waterSection: some View {
+        Section("Вода") {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text("\(Int(waterMl)) мл").font(.title3.bold())
+                    Text("цель \(Int(goalWater)) мл").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("+250") { addWater(250) }.buttonStyle(.bordered)
+                Button("+500") { addWater(500) }.buttonStyle(.bordered)
+            }
+            ProgressView(value: min(waterMl / max(goalWater, 1), 1)).tint(.cyan)
+            if let last = water.last {
+                Button("Отменить последнюю (\(Int(last.milliliters)) мл)", role: .destructive) {
+                    HealthKitService.shared.delete(uid: last.uid)
+                    context.delete(last)
+                    saveAndRefresh()
+                }
+                .font(.footnote)
+            }
+        }
     }
 
     private func addWater(_ ml: Double) {
-        context.insert(WaterEntry(milliliters: ml))
-        refreshWidgets()
+        let entry = WaterEntry(milliliters: ml, date: stamp)
+        context.insert(entry)
+        HealthKitService.shared.saveWater(uid: entry.uid, milliliters: ml, date: entry.date)
+        saveAndRefresh()
     }
 
-    private func refreshWidgets() {
+    private func delete(_ entry: FoodEntry) {
+        HealthKitService.shared.delete(uid: entry.uid)
+        context.delete(entry)
+        saveAndRefresh()
+    }
+
+    /// Копирует вчерашние записи в открытый день с тем же временем суток.
+    private func repeatYesterday(meal: MealType?) {
+        let from = Calendar.current.date(byAdding: .day, value: -1, to: day) ?? day
+        let to = day
+        let descriptor = FetchDescriptor<FoodEntry>(
+            predicate: #Predicate { $0.date >= from && $0.date < to })
+        let source = (try? context.fetch(descriptor)) ?? []
+        for old in source {
+            if let meal, old.mealRaw != meal.rawValue { continue }
+            let date = Calendar.current.date(byAdding: .day, value: 1, to: old.date) ?? old.date
+            let copy = FoodEntry(product: old.product, amount: old.amount, unit: old.unit,
+                                 grams: old.grams, date: date, meal: old.meal)
+            context.insert(copy)
+            HealthKitService.shared.saveFood(copy)
+        }
+        saveAndRefresh()
+    }
+
+    private func saveAndRefresh() {
         try? context.save()
         WidgetCenter.shared.reloadAllTimelines()
     }
 }
 
-struct Ring<Label: View>: View {
+// MARK: - Сводка дня
+
+private struct SummarySection: View {
+    let food: [FoodEntry]
+    let goal: DailyGoal?
+
+    private var goalKcal: Double { goal?.kcal ?? 2200 }
+    private var kcal: Double { food.reduce(0) { $0 + $1.kcal } }
+    private var protein: Double { food.reduce(0) { $0 + $1.protein } }
+    private var fat: Double { food.reduce(0) { $0 + $1.fat } }
+    private var carbs: Double { food.reduce(0) { $0 + $1.carbs } }
+
+    var body: some View {
+        Section {
+            HStack(spacing: 20) {
+                Ring(value: kcal, goal: goalKcal, color: kcal > goalKcal ? .orange : .red, lineWidth: 12) {
+                    VStack(spacing: 0) {
+                        Text("\(Int(abs(goalKcal - kcal).rounded()))").font(.title2.bold())
+                        Text(kcal > goalKcal ? "ккал сверх цели" : "ккал осталось")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 120, height: 120)
+                VStack(alignment: .leading, spacing: 10) {
+                    MacroBar(title: "Белки", value: protein, goal: goal?.protein ?? 140, color: .blue)
+                    MacroBar(title: "Жиры", value: fat, goal: goal?.fat ?? 70, color: .orange)
+                    MacroBar(title: "Углеводы", value: carbs, goal: goal?.carbs ?? 240, color: .green)
+                }
+            }
+            .padding(.vertical, 6)
+            LabeledContent("Съедено", value: "\(Int(kcal.rounded())) из \(Int(goalKcal)) ккал")
+                .font(.footnote)
+        }
+    }
+}
+
+// MARK: - Приём пищи
+
+private struct MealSection: View {
+    let meal: MealType
+    let entries: [FoodEntry]
+    let onAdd: () -> Void
+    let onRepeat: () -> Void
+    let onEdit: (FoodEntry) -> Void
+    let onDelete: (FoodEntry) -> Void
+
+    private var kcal: Double { entries.reduce(0) { $0 + $1.kcal } }
+
+    var body: some View {
+        Section {
+            ForEach(entries) { entry in
+                Button { onEdit(entry) } label: { EntryRow(entry: entry) }
+                    .buttonStyle(.plain)
+                    .swipeActions {
+                        Button("Удалить", role: .destructive) { onDelete(entry) }
+                    }
+            }
+            Button(action: onAdd) {
+                Label("Добавить", systemImage: "plus")
+            }
+        } header: {
+            HStack {
+                Text(meal.title)
+                Spacer()
+                if kcal > 0 { Text("\(Int(kcal.rounded())) ккал") }
+                Menu {
+                    Button("Повторить вчерашний", action: onRepeat)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+        }
+    }
+}
+
+private struct EntryRow: View {
+    let entry: FoodEntry
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.product?.name ?? "Продукт удалён")
+                Text("\(entry.amount.formatted()) \(entry.unit.title) · \(entry.date.formatted(date: .omitted, time: .shortened))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text("\(Int(entry.kcal.rounded())) ккал").foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+// MARK: - Общие элементы
+
+struct Ring<Content: View>: View {
     let value: Double
     let goal: Double
     let color: Color
     var lineWidth: CGFloat = 10
-    @ViewBuilder var label: () -> Label
+    @ViewBuilder var content: () -> Content
 
     var body: some View {
         ZStack {
@@ -155,7 +288,7 @@ struct Ring<Label: View>: View {
                 .trim(from: 0, to: min(value / max(goal, 1), 1))
                 .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            label()
+            content()
         }
         .padding(lineWidth / 2)
     }
@@ -172,7 +305,7 @@ private struct MacroBar: View {
             HStack {
                 Text(title).font(.caption)
                 Spacer()
-                Text("\(Int(value)) / \(Int(goal)) г").font(.caption).foregroundStyle(.secondary)
+                Text("\(Int(value.rounded())) / \(Int(goal)) г").font(.caption).foregroundStyle(.secondary)
             }
             ProgressView(value: min(value / max(goal, 1), 1)).tint(color)
         }

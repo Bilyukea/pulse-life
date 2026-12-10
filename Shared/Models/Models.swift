@@ -19,10 +19,28 @@ enum MealType: String, CaseIterable, Identifiable {
         case .snack: return "Перекус"
         }
     }
+
+    /// Приём пищи по времени суток — подставляется по умолчанию.
+    static func suggested(for date: Date = Date()) -> MealType {
+        switch Calendar.current.component(.hour, from: date) {
+        case ..<11: return .breakfast
+        case ..<16: return .lunch
+        case ..<21: return .dinner
+        default: return .snack
+        }
+    }
 }
 
 enum AmountUnit: String, CaseIterable {
     case grams, milliliters, pieces, servings
+    var title: String {
+        switch self {
+        case .grams: return "г"
+        case .milliliters: return "мл"
+        case .pieces: return "шт."
+        case .servings: return "порц."
+        }
+    }
 }
 
 @Model
@@ -64,6 +82,8 @@ final class Product {
 
 @Model
 final class FoodEntry {
+    /// Идентификатор записи — по нему находятся образцы в «Здоровье».
+    var uid: String = UUID().uuidString
     var product: Product?
     /// Количество в исходных единицах (как ввёл пользователь).
     var amount: Double = 0
@@ -93,6 +113,7 @@ final class FoodEntry {
 
 @Model
 final class WaterEntry {
+    var uid: String = UUID().uuidString
     var milliliters: Double = 0
     var date: Date = Date()
 
@@ -104,6 +125,7 @@ final class WaterEntry {
 
 @Model
 final class CaffeineEntry {
+    var uid: String = UUID().uuidString
     /// Тип напитка: «Эспрессо», «Американо» и т. п.
     var drink: String = ""
     var cups: Double = 1

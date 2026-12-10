@@ -17,8 +17,18 @@ struct SettingsView: View {
                         Button("Задать цели") { context.insert(DailyGoal()) }
                     }
                 }
-                Section("Данные") {
+                Section {
                     LabeledContent("Хранение", value: storeMode.rawValue)
+                    Button("Доступ к «Здоровью»") {
+                        Task {
+                            await HealthKitService.shared.requestAuthorization()
+                            await HealthKitService.shared.loadWeights()
+                        }
+                    }
+                } header: {
+                    Text("Данные")
+                } footer: {
+                    Text("Еда, вода и кофеин записываются в «Здоровье», вес читается оттуда. Если запрос не появляется, откройте Настройки → Здоровье → Доступ к данным → Pulse Life.")
                 }
                 Section("О приложении") {
                     LabeledContent("Версия", value: Self.version)
