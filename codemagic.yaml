@@ -64,6 +64,7 @@ workflows:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
     publishing:
+      # Загрузки достаточно: внутренней группе «Me» сборка раздаётся автоматически.
+      # submit_to_testflight нужен только для внешних тестировщиков (проверка Apple).
       app_store_connect:
         auth: integration
-        submit_to_testflight: true
