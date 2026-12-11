@@ -57,6 +57,9 @@ final class Product {
     var sourceRaw: String = ProductSource.manual.rawValue
     /// Сокращённые названия этого продукта с чеков.
     var receiptAliases: [String] = []
+    /// Водный эквивалент: сколько процентов объёма засчитывается как выпитая вода
+    /// (кола, сок, чай — 100 %; 0 — не считать).
+    var waterPercent: Double = 0
     var isFavorite: Bool = false
     var createdAt: Date = Date()
     @Relationship(deleteRule: .nullify, inverse: \FoodEntry.product)
@@ -116,6 +119,12 @@ final class WaterEntry {
     var uid: String = UUID().uuidString
     var milliliters: Double = 0
     var date: Date = Date()
+    /// uid записи еды или кофе, из которой посчитана эта вода; пусто — вода, добавленная вручную.
+    var sourceUID: String = ""
+    /// Что выпито: «Coca-Cola», «Чай чёрный»; пусто для обычной воды.
+    var label: String = ""
+
+    var isFromDrink: Bool { !sourceUID.isEmpty }
 
     init(milliliters: Double, date: Date = Date()) {
         self.milliliters = milliliters

@@ -19,6 +19,9 @@ enum Prefs {
     static let defaultWater2 = 500
     static let defaultCaffeineLimit = 400
     static let defaultCoffeeCutoff = 15
+    /// Засчитывать в воду напитки (продукты с водным эквивалентом, кофе и чай).
+    static let drinkWater = "water.countDrinks"
+    static var countDrinkWater: Bool { UserDefaults.standard.object(forKey: drinkWater) as? Bool ?? true }
 
     // Сон
     static let sleepTarget = "sleep.targetHours"

@@ -47,6 +47,7 @@ final class WatchState: ObservableObject {
         update {
             $0.cups += 1
             $0.caffeineMg += drink.caffeineMg
+            $0.waterMl += drink.volumeMl
             $0.lastCoffee = now
         }
         WatchLink.shared.send(["kind": "coffee", "uid": UUID().uuidString, "drink": drink.rawValue,

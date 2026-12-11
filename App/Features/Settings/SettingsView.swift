@@ -16,6 +16,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.waterButton2) private var water2 = Prefs.defaultWater2
     @AppStorage(Prefs.caffeineLimit) private var caffeineLimit = Prefs.defaultCaffeineLimit
     @AppStorage(Prefs.coffeeCutoffHour) private var coffeeCutoff = Prefs.defaultCoffeeCutoff
+    @AppStorage(Prefs.drinkWater) private var countDrinkWater = true
     // Сон
     @AppStorage(Prefs.sleepTarget) private var sleepTarget = Prefs.defaultSleepTarget
     @AppStorage(Prefs.bedtimeReminder) private var bedtimeReminder = false
@@ -87,6 +88,7 @@ struct SettingsView: View {
                     Stepper(value: $water2, in: 50...1500, step: 50) {
                         LabeledContent("Кнопка 2", value: "\(water2) мл")
                     }
+                    Toggle("Напитки засчитываются в воду", isOn: $countDrinkWater)
                     Stepper(value: $caffeineLimit, in: 100...800, step: 50) {
                         LabeledContent("Предел кофеина", value: "\(caffeineLimit) мг/день")
                     }
@@ -96,7 +98,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Вода и кофе")
                 } footer: {
-                    Text("Кофе после этого часа и сверх предела подсвечивается на экране дня и сравнивается со сном в аналитике.")
+                    Text("Напитки в воду: кофе и чай — по объёму чашки (эспрессо 30 мл, капучино 180, американо 250, чай 350), продукты — по водному эквиваленту из карточки (кола, сок — 100 %). Кофе после этого часа и сверх предела подсвечивается на экране дня и сравнивается со сном в аналитике.")
                 }
 
                 Section {

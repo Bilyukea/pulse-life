@@ -19,7 +19,7 @@ struct CoffeeSection: View {
     private var caffeine: Double { entries.reduce(0) { $0 + $1.caffeineMg } }
 
     var body: some View {
-        Section("Кофе") {
+        Section("Кофе и чай") {
             HStack {
                 VStack(alignment: .leading) {
                     Text("\(cups.formatted()) чашек").font(.title3.bold())
@@ -28,7 +28,7 @@ struct CoffeeSection: View {
                 Spacer()
                 Menu {
                     ForEach(CoffeeDrink.allCases) { drink in
-                        Button("\(drink.rawValue) · \(Int(drink.caffeineMg)) мг") { add(drink) }
+                        Button("\(drink.rawValue) · \(Int(drink.caffeineMg)) мг · \(Int(drink.volumeMl)) мл") { add(drink) }
                     }
                 } label: {
                     Label("Чашка", systemImage: "plus")
@@ -60,13 +60,17 @@ struct CoffeeSection: View {
     private func add(_ drink: CoffeeDrink) {
         let entry = CaffeineEntry(drink: drink.rawValue, caffeineMg: drink.caffeineMg, date: stamp)
         context.insert(entry)
-        SnapshotService.refresh()
         HealthKitService.shared.saveCaffeine(uid: entry.uid, milligrams: entry.caffeineMg, date: entry.date)
+        DrinkWater.record(for: entry, in: context)
+        try? context.save()
+        SnapshotService.refresh()
     }
 
     private func delete(_ entry: CaffeineEntry) {
         HealthKitService.shared.delete(uid: entry.uid)
+        DrinkWater.remove(sourceUID: entry.uid, in: context)
         context.delete(entry)
+        try? context.save()
         SnapshotService.refresh()
     }
 }

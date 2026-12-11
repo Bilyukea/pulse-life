@@ -27,7 +27,7 @@ struct LogWaterIntent: AppIntent {
 }
 
 enum CoffeeChoice: String, AppEnum {
-    case espresso, doubleEspresso, americano, cappuccino, latte, filter, instant
+    case espresso, doubleEspresso, americano, cappuccino, latte, filter, instant, blackTea, greenTea
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Напиток"
     static let caseDisplayRepresentations: [CoffeeChoice: DisplayRepresentation] = [
@@ -38,6 +38,8 @@ enum CoffeeChoice: String, AppEnum {
         .latte: "латте",
         .filter: "фильтр-кофе",
         .instant: "растворимый кофе",
+        .blackTea: "чёрный чай",
+        .greenTea: "зелёный чай",
     ]
 
     var drink: CoffeeDrink {
@@ -49,6 +51,8 @@ enum CoffeeChoice: String, AppEnum {
         case .latte: return .latte
         case .filter: return .filter
         case .instant: return .instant
+        case .blackTea: return .blackTea
+        case .greenTea: return .greenTea
         }
     }
 }
@@ -71,6 +75,8 @@ struct LogCoffeeIntent: AppIntent {
         let entry = CaffeineEntry(drink: coffee.rawValue, caffeineMg: coffee.caffeineMg)
         context.insert(entry)
         HealthKitService.shared.saveCaffeine(uid: entry.uid, milligrams: entry.caffeineMg, date: entry.date)
+        DrinkWater.record(for: entry, in: context)
+        try? context.save()
         SnapshotService.refresh()
         let day = GroupStore.snapshot
         return .result(dialog: "Записал: \(coffee.rawValue.lowercased()). Сегодня \(Int(day.cups)) чаш., \(Int(day.caffeineMg)) мг кофеина.")
@@ -133,6 +139,8 @@ struct LogFavoriteIntent: AppIntent {
                               meal: MealType.suggested())
         context.insert(entry)
         HealthKitService.shared.saveFood(entry)
+        DrinkWater.record(for: entry, in: context)
+        try? context.save()
         SnapshotService.refresh()
         let left = Int(GroupStore.snapshot.kcalLeft.rounded())
         return .result(dialog: "Записал \(product.name), \(Int(entry.kcal)) ккал. Осталось \(left) ккал.")

@@ -83,6 +83,9 @@ struct AmountView: View {
                 }
                 DatePicker("Время", selection: $date)
             }
+            if let product {
+                waterSection(product)
+            }
             Section("Итого") {
                 LabeledContent("Калории", value: "\(Int(per100(product?.kcalPer100).rounded())) ккал")
                 LabeledContent("Белки", value: "\(per100(product?.proteinPer100).formatted(.number.precision(.fractionLength(0...1)))) г")
@@ -99,11 +102,29 @@ struct AmountView: View {
         }
     }
 
+    @ViewBuilder
+    private func waterSection(_ product: Product) -> some View {
+        if product.waterPercent > 0 {
+            Section {
+                LabeledContent("Засчитается в воду", value: "\(Int((grams * product.waterPercent / 100).rounded())) мл")
+            } footer: {
+                Text("Водный эквивалент продукта — \(Int(product.waterPercent)) % объёма. Меняется в карточке продукта.")
+            }
+        } else if DrinkGuess.isDrink(product.name) && Prefs.countDrinkWater {
+            Section {
+                Button("Считать как воду: +\(Int(grams.rounded())) мл") { product.waterPercent = 100 }
+            } footer: {
+                Text("Похоже на напиток. Если нажать, этот продукт всегда будет добавлять воду по своему объёму.")
+            }
+        }
+    }
+
     private func save() {
         let target: FoodEntry
         if let entry {
             // В «Здоровье» запись заменяется целиком: старые образцы удаляем, новые пишем ниже.
             HealthKitService.shared.delete(uid: entry.uid)
+            DrinkWater.remove(sourceUID: entry.uid, in: context)
             entry.uid = UUID().uuidString
             entry.amount = amount
             entry.unitRaw = unit.rawValue
@@ -116,8 +137,9 @@ struct AmountView: View {
                                date: date, meal: meal)
             context.insert(target)
         }
-        try? context.save()
         HealthKitService.shared.saveFood(target)
+        DrinkWater.record(for: target, in: context)
+        try? context.save()
         SnapshotService.refresh()
         onDone()
     }

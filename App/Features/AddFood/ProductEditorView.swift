@@ -24,6 +24,7 @@ struct ProductEditorView: View {
     @State private var fat: Double?
     @State private var carbs: Double?
     @State private var serving: Double?
+    @State private var waterPercent: Double?
 
     init(draft: ProductDraft, onSave: @escaping (Product) -> Void) {
         self.draft = draft
@@ -37,6 +38,8 @@ struct ProductEditorView: View {
         _fat = State(initialValue: product?.fatPer100)
         _carbs = State(initialValue: product?.carbsPer100)
         _serving = State(initialValue: product?.servingGrams)
+        let guessed = DrinkGuess.isDrink(product?.name ?? draft.name) ? 100.0 : nil
+        _waterPercent = State(initialValue: product.map { $0.waterPercent > 0 ? $0.waterPercent : nil } ?? guessed)
     }
 
     private var canSave: Bool {
@@ -62,6 +65,17 @@ struct ProductEditorView: View {
                     numberRow("Вес порции или штуки, г", value: $serving)
                 } footer: {
                     Text("Необязательно. Если указать, количество можно будет вводить в порциях и штуках.")
+                }
+                Section {
+                    numberRow("Водный эквивалент, %", value: $waterPercent)
+                    HStack {
+                        ForEach([0.0, 50.0, 90.0, 100.0], id: \.self) { value in
+                            Button("\(Int(value)) %") { waterPercent = value == 0 ? nil : value }
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                } footer: {
+                    Text("Какая часть объёма засчитывается как выпитая вода. Кола, сок, чай, вода — 100 %, молоко и кефир — около 90 %, еда — 0. Например, Coca-Cola 0,5 л при 100 % добавит 500 мл воды.")
                 }
             }
             .navigationTitle(draft.existing == nil ? "Новый продукт" : "Продукт")
@@ -104,6 +118,7 @@ struct ProductEditorView: View {
         product.fatPer100 = fat ?? 0
         product.carbsPer100 = carbs ?? 0
         product.servingGrams = (serving ?? 0) > 0 ? serving : nil
+        product.waterPercent = min(max(waterPercent ?? 0, 0), 100)
         try? context.save()
         dismiss()
         onSave(product)

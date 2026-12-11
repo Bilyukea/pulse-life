@@ -30,6 +30,7 @@ enum WatchImporter {
             entry.uid = uid
             context.insert(entry)
             HealthKitService.shared.saveCaffeine(uid: uid, milligrams: mg, date: date)
+            DrinkWater.record(for: entry, in: context)
 
         case "food":
             guard let productID = payload["product"] as? String,
@@ -44,6 +45,7 @@ enum WatchImporter {
             entry.uid = uid
             context.insert(entry)
             HealthKitService.shared.saveFood(entry)
+            DrinkWater.record(for: entry, in: context)
 
         case "workout":
             guard let data = payload["data"] as? Data,

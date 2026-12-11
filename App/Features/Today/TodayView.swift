@@ -62,6 +62,7 @@ private struct DayContent: View {
     @AppStorage(Prefs.waterButton2) private var water2 = Prefs.defaultWater2
     @State private var addMeal: MealType?
     @State private var editing: FoodEntry?
+    @State private var waterEditor: WaterEditorTarget?
 
     init(day: Date) {
         self.day = day
@@ -110,6 +111,12 @@ private struct DayContent: View {
             }
             WeightSection()
         }
+        .sheet(item: $waterEditor) { target in
+            WaterEntrySheet(entry: target.entry, defaultDate: stamp) { ml, date in
+                saveWater(ml: ml, date: date, replacing: target.entry)
+            }
+            .presentationDetents([.medium, .large])
+        }
         .sheet(item: $addMeal) { meal in
             AddFoodView(day: day, meal: meal)
         }
@@ -126,7 +133,7 @@ private struct DayContent: View {
     }
 
     private var waterSection: some View {
-        Section("Вода") {
+        Section {
             HStack {
                 VStack(alignment: .leading) {
                     Text("\(Int(waterMl)) мл").font(.title3.bold())
@@ -135,28 +142,78 @@ private struct DayContent: View {
                 Spacer()
                 Button("+\(water1)") { addWater(Double(water1)) }.buttonStyle(.bordered)
                 Button("+\(water2)") { addWater(Double(water2)) }.buttonStyle(.bordered)
+                Button {
+                    waterEditor = WaterEditorTarget(entry: nil)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Другой объём")
             }
             ProgressView(value: min(waterMl / max(goalWater, 1), 1)).tint(.cyan)
-            if let last = water.last {
-                Button("Отменить последнюю (\(Int(last.milliliters)) мл)", role: .destructive) {
-                    HealthKitService.shared.delete(uid: last.uid)
-                    context.delete(last)
-                    saveAndRefresh()
+            ForEach(water) { entry in
+                HStack {
+                    Image(systemName: entry.isFromDrink ? "cup.and.saucer" : "drop")
+                        .foregroundStyle(.cyan)
+                        .frame(width: 20)
+                    Text(entry.label.isEmpty ? "Вода" : entry.label)
+                        .lineLimit(1)
+                    Spacer()
+                    Text("\(Int(entry.milliliters)) мл · \(entry.date.formatted(date: .omitted, time: .shortened))")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
-                .font(.footnote)
+                .font(.subheadline)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if !entry.isFromDrink { waterEditor = WaterEditorTarget(entry: entry) }
+                }
+                .swipeActions {
+                    if !entry.isFromDrink {
+                        Button("Удалить", role: .destructive) { deleteWater(entry) }
+                    }
+                }
+            }
+        } header: {
+            Text("Вода")
+        } footer: {
+            if water.contains(where: \.isFromDrink) {
+                Text("Вода из напитков удаляется и меняется вместе с самим напитком (кофе, чай, продукт).")
             }
         }
     }
 
     private func addWater(_ ml: Double) {
-        let entry = WaterEntry(milliliters: ml, date: stamp)
-        context.insert(entry)
+        saveWater(ml: ml, date: stamp, replacing: nil)
+    }
+
+    /// Новая запись воды или изменение существующей (объём и время).
+    private func saveWater(ml: Double, date: Date, replacing old: WaterEntry?) {
+        guard ml > 0 else { return }
+        let entry: WaterEntry
+        if let old {
+            HealthKitService.shared.delete(uid: old.uid)
+            old.uid = UUID().uuidString
+            old.milliliters = ml
+            old.date = date
+            entry = old
+        } else {
+            entry = WaterEntry(milliliters: ml, date: date)
+            context.insert(entry)
+        }
         HealthKitService.shared.saveWater(uid: entry.uid, milliliters: ml, date: entry.date)
+        saveAndRefresh()
+    }
+
+    private func deleteWater(_ entry: WaterEntry) {
+        HealthKitService.shared.delete(uid: entry.uid)
+        context.delete(entry)
         saveAndRefresh()
     }
 
     private func delete(_ entry: FoodEntry) {
         HealthKitService.shared.delete(uid: entry.uid)
+        DrinkWater.remove(sourceUID: entry.uid, in: context)
         context.delete(entry)
         saveAndRefresh()
     }
@@ -175,6 +232,7 @@ private struct DayContent: View {
                                  grams: old.grams, date: date, meal: old.meal)
             context.insert(copy)
             HealthKitService.shared.saveFood(copy)
+            DrinkWater.record(for: copy, in: context)
         }
         saveAndRefresh()
     }
@@ -313,6 +371,68 @@ private struct MacroBar: View {
                 Text("\(Int(value.rounded())) / \(Int(goal)) г").font(.caption).foregroundStyle(.secondary)
             }
             ProgressView(value: min(value / max(goal, 1), 1)).tint(color)
+        }
+    }
+}
+
+struct WaterEditorTarget: Identifiable {
+    let id = UUID()
+    let entry: WaterEntry?
+}
+
+/// Добавление воды нестандартного объёма или правка записи: объём и время.
+struct WaterEntrySheet: View {
+    let entry: WaterEntry?
+    let onSave: (Double, Date) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var ml: Double?
+    @State private var date: Date
+
+    private let presets: [Double] = [100, 150, 200, 300, 330, 400, 750, 1000]
+
+    init(entry: WaterEntry?, defaultDate: Date, onSave: @escaping (Double, Date) -> Void) {
+        self.entry = entry
+        self.onSave = onSave
+        _ml = State(initialValue: entry?.milliliters)
+        _date = State(initialValue: entry?.date ?? defaultDate)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Объём") {
+                    HStack {
+                        TextField("Сколько выпили", value: $ml, format: .number)
+                            .keyboardType(.numberPad)
+                        Text("мл").foregroundStyle(.secondary)
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 8) {
+                        ForEach(presets, id: \.self) { value in
+                            Button("\(Int(value))") { ml = value }
+                                .buttonStyle(.bordered)
+                                .tint(ml == value ? .cyan : .gray)
+                        }
+                    }
+                }
+                Section("Время") {
+                    DatePicker("Когда", selection: $date, displayedComponents: [.hourAndMinute])
+                }
+            }
+            .navigationTitle(entry == nil ? "Вода" : "Изменить запись")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Сохранить") {
+                        onSave(ml ?? 0, date)
+                        dismiss()
+                    }
+                    .disabled((ml ?? 0) <= 0 || (ml ?? 0) > 5000)
+                }
+            }
         }
     }
 }
