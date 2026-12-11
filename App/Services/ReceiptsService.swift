@@ -9,6 +9,11 @@ final class ReceiptsService: ObservableObject {
     static let defaultURL = "https://receipts.restasystem-portal.com"
     private static let urlKey = "receipts.url"
     private static let sinceKey = "receipts.since"
+    private static let sinceIdKey = "receipts.sinceId"
+    private static let cursorVersionKey = "receipts.cursorVersion"
+    /// 2 — курсор (updated_at, id). В 0.4.1 курсор терял чеки, сохранённые сервером в одну секунду,
+    /// поэтому при переходе на версию 2 чеки один раз загружаются заново (без дублей).
+    private static let cursorVersion = 2
     private static let lastSyncKey = "receipts.lastSync"
     private static let tokenAccount = "receipts.apiToken"
 
@@ -54,6 +59,7 @@ final class ReceiptsService: ObservableObject {
     private struct ReceiptsPage: Decodable {
         let receipts: [ReceiptDTO]
         let next_since: String?
+        let next_since_id: String?
         let has_more: Bool
     }
 
@@ -125,7 +131,8 @@ final class ReceiptsService: ObservableObject {
     /// Синхронизация при открытии приложения — не чаще раза в 2 часа.
     func syncIfNeeded() {
         guard isConfigured, !isSyncing else { return }
-        if let last = lastSync, Date().timeIntervalSince(last) < 2 * 3600 { return }
+        let cursorOutdated = UserDefaults.standard.integer(forKey: Self.cursorVersionKey) < Self.cursorVersion
+        if !cursorOutdated, let last = lastSync, Date().timeIntervalSince(last) < 2 * 3600 { return }
         Task { await sync() }
     }
 
@@ -144,8 +151,13 @@ final class ReceiptsService: ObservableObject {
 
     /// Полная перезагрузка: заново проходит все чеки на сервере (дубли не появятся).
     func resyncAll() async {
-        UserDefaults.standard.removeObject(forKey: Self.sinceKey)
+        resetCursor()
         await sync()
+    }
+
+    private func resetCursor() {
+        UserDefaults.standard.removeObject(forKey: Self.sinceKey)
+        UserDefaults.standard.removeObject(forKey: Self.sinceIdKey)
     }
 
     func sync() async {
@@ -153,14 +165,20 @@ final class ReceiptsService: ObservableObject {
         isSyncing = true
         lastError = nil
         defer { isSyncing = false }
+        if UserDefaults.standard.integer(forKey: Self.cursorVersionKey) < Self.cursorVersion {
+            resetCursor()
+            UserDefaults.standard.set(Self.cursorVersion, forKey: Self.cursorVersionKey)
+        }
         let context = MainStore.shared.container.mainContext
         var added = 0, updated = 0
         do {
             var existing = try existingImported(context)
             var since = UserDefaults.standard.string(forKey: Self.sinceKey)
+            var sinceId = UserDefaults.standard.string(forKey: Self.sinceIdKey)
             for _ in 0..<50 {
-                var query = [URLQueryItem(name: "limit", value: "500")]
+                var query = [URLQueryItem(name: "limit", value: "2000")]
                 if let since { query.append(URLQueryItem(name: "since", value: since)) }
+                if let sinceId { query.append(URLQueryItem(name: "since_id", value: sinceId)) }
                 let page = try await load(try request("/api/receipts", query: query), as: ReceiptsPage.self)
                 for dto in page.receipts {
                     if let purchase = existing[dto.id] {
@@ -178,6 +196,10 @@ final class ReceiptsService: ObservableObject {
                 if let next = page.next_since {
                     since = next
                     UserDefaults.standard.set(next, forKey: Self.sinceKey)
+                }
+                if let nextId = page.next_since_id {
+                    sinceId = nextId
+                    UserDefaults.standard.set(nextId, forKey: Self.sinceIdKey)
                 }
                 if !page.has_more || page.receipts.isEmpty { break }
             }
