@@ -65,7 +65,7 @@ struct SettingsView: View {
                     Text("Нужен для состава тела с весов, ИМТ и оценки основного обмена (Миффлин — Сан Жеор).")
                 }
 
-                Section("Цели на день") {
+                Section {
                     if let goal = goals.first {
                         GoalEditor(goal: goal)
                     } else {
@@ -74,6 +74,10 @@ struct SettingsView: View {
                             SnapshotService.refresh()
                         }
                     }
+                } header: {
+                    Text("Цели на день")
+                } footer: {
+                    Text("Калории и БЖУ связаны: 1 г белка или углеводов — 4 ккал, 1 г жира — 9 ккал. Меняете белки, жиры или углеводы — калории пересчитываются. Меняете калории — БЖУ уменьшаются или растут пропорционально, соотношение сохраняется. Проценты — доля калорий из каждого.")
                 }
 
                 Section {
@@ -244,24 +248,99 @@ struct SettingsView: View {
     }
 }
 
+/// Цели на день. Калории и БЖУ связаны: 1 г белка и углеводов ≈ 4 ккал, 1 г жира ≈ 9 ккал (коэффициенты Этуотера).
+/// Меняете белки, жиры или углеводы — калории пересчитываются из БЖУ.
+/// Меняете калории — белки, жиры и углеводы пропорционально масштабируются, соотношение сохраняется.
 private struct GoalEditor: View {
     @Bindable var goal: DailyGoal
 
-    var body: some View {
-        row("Калории, ккал", value: $goal.kcal, step: 50)
-        row("Белки, г", value: $goal.protein, step: 5)
-        row("Жиры, г", value: $goal.fat, step: 5)
-        row("Углеводы, г", value: $goal.carbs, step: 10)
-        row("Вода, мл", value: $goal.waterMl, step: 250)
+    static let kcalPerProtein = 4.0
+    static let kcalPerFat = 9.0
+    static let kcalPerCarbs = 4.0
+
+    private var macroKcal: Double {
+        goal.protein * Self.kcalPerProtein + goal.fat * Self.kcalPerFat + goal.carbs * Self.kcalPerCarbs
     }
 
-    private func row(_ title: String, value: Binding<Double>, step: Double) -> some View {
-        Stepper(value: value, in: 0...10000, step: step) {
-            LabeledContent(title, value: "\(Int(value.wrappedValue))")
+    var body: some View {
+        Stepper(value: kcalBinding, in: 800...6000, step: 50) {
+            LabeledContent("Калории, ккал", value: "\(Int(goal.kcal.rounded()))")
         }
-        .onChange(of: value.wrappedValue) { _, _ in
-            goal.updatedAt = Date()
-            SnapshotService.refresh()
+        macroRow("Белки, г", value: macroBinding(\.protein), step: 5, kcalPerGram: Self.kcalPerProtein)
+        macroRow("Жиры, г", value: macroBinding(\.fat), step: 5, kcalPerGram: Self.kcalPerFat)
+        macroRow("Углеводы, г", value: macroBinding(\.carbs), step: 10, kcalPerGram: Self.kcalPerCarbs)
+        if abs(macroKcal - goal.kcal) > 15 {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Калории не совпадают с БЖУ: по белкам, жирам и углеводам выходит \(Int(macroKcal.rounded())) ккал.")
+                    .font(.footnote).foregroundStyle(.orange)
+                HStack {
+                    Button("Калории = БЖУ") { setKcalFromMacros() }
+                    Spacer()
+                    Button("БЖУ под калории") { scaleMacros(to: goal.kcal) }
+                }
+                .buttonStyle(.bordered)
+                .font(.footnote)
+            }
         }
+        Stepper(value: $goal.waterMl, in: 0...6000, step: 250) {
+            LabeledContent("Вода, мл", value: "\(Int(goal.waterMl))")
+        }
+        .onChange(of: goal.waterMl) { _, _ in touch() }
+    }
+
+    private func macroRow(_ title: String, value: Binding<Double>, step: Double, kcalPerGram: Double) -> some View {
+        Stepper(value: value, in: 0...1000, step: step) {
+            LabeledContent(title) {
+                let share = goal.kcal > 0 ? value.wrappedValue * kcalPerGram / goal.kcal * 100 : 0
+                Text("\(Int(value.wrappedValue.rounded()))  ·  \(Int(share.rounded())) %")
+                    .monospacedDigit()
+            }
+        }
+    }
+
+    /// Изменение калорий масштабирует БЖУ пропорционально.
+    private var kcalBinding: Binding<Double> {
+        Binding(
+            get: { goal.kcal },
+            set: { newKcal in scaleMacros(to: newKcal) }
+        )
+    }
+
+    /// Изменение белков, жиров или углеводов пересчитывает калории.
+    private func macroBinding(_ keyPath: ReferenceWritableKeyPath<DailyGoal, Double>) -> Binding<Double> {
+        Binding(
+            get: { goal[keyPath: keyPath] },
+            set: { newValue in
+                goal[keyPath: keyPath] = max(0, newValue.rounded())
+                setKcalFromMacros()
+            }
+        )
+    }
+
+    private func setKcalFromMacros() {
+        goal.kcal = macroKcal.rounded()
+        touch()
+    }
+
+    private func scaleMacros(to newKcal: Double) {
+        let current = macroKcal
+        if current > 0 {
+            let factor = newKcal / current
+            goal.protein = (goal.protein * factor).rounded()
+            goal.fat = (goal.fat * factor).rounded()
+            goal.carbs = (goal.carbs * factor).rounded()
+        } else {
+            // БЖУ не заданы: стартовое соотношение 25 % белки, 30 % жиры, 45 % углеводы.
+            goal.protein = (newKcal * 0.25 / Self.kcalPerProtein).rounded()
+            goal.fat = (newKcal * 0.30 / Self.kcalPerFat).rounded()
+            goal.carbs = (newKcal * 0.45 / Self.kcalPerCarbs).rounded()
+        }
+        goal.kcal = newKcal
+        touch()
+    }
+
+    private func touch() {
+        goal.updatedAt = Date()
+        SnapshotService.refresh()
     }
 }

@@ -142,7 +142,7 @@ final class CaffeineEntry {
 
 @Model
 final class DailyGoal {
-    var kcal: Double = 2200
+    var kcal: Double = 2150   // = 140·4 + 70·9 + 240·4
     var protein: Double = 140
     var fat: Double = 70
     var carbs: Double = 240
