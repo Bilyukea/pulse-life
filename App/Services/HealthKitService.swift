@@ -209,11 +209,25 @@ final class HealthKitService: ObservableObject {
     enum BodySeries { case weight, fatPercent }
 
     /// Взвешивание с весов: вес, процент жира и сухая масса.
-    func saveScaleReading(date: Date, weight: Double, fatPercent: Double?, leanKg: Double?) {
-        var samples: [HKObject] = [
-            HKQuantitySample(type: bodyMass, quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: weight),
-                             start: date, end: date)
-        ]
+    /// Удаляет из «Здоровья» вес, % жира и сухую массу, которые Pulse Life записал для этого взвешивания.
+    func deleteScaleReading(date: Date) {
+        guard isAvailable else { return }
+        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            HKQuery.predicateForSamples(withStart: date.addingTimeInterval(-1), end: date.addingTimeInterval(1), options: []),
+            HKQuery.predicateForObjects(from: HKSource.default()),
+        ])
+        for type in [bodyMass, bodyFat, leanMass] {
+            store.deleteObjects(of: type, predicate: predicate) { _, _, _ in }
+        }
+    }
+
+    func saveScaleReading(date: Date, weight: Double, fatPercent: Double?, leanKg: Double?, includeWeight: Bool = true) {
+        var samples: [HKObject] = []
+        if includeWeight {
+            samples.append(HKQuantitySample(type: bodyMass,
+                                            quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: weight),
+                                            start: date, end: date))
+        }
         if let fatPercent {
             samples.append(HKQuantitySample(type: bodyFat,
                                             quantity: HKQuantity(unit: .percent(), doubleValue: fatPercent / 100),

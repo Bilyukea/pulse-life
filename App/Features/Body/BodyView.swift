@@ -67,15 +67,16 @@ struct BodyView: View {
                     }
                 }
                 .onDelete { offsets in
-                    for index in offsets { context.delete(measurements[index]) }
+                    let doomed = offsets.map { measurements[$0] }
+                    for item in doomed { context.delete(item) }
                     try? context.save()
                 }
             } header: {
                 Text("Замеры тела")
             }
 
-            if readings.count > 1 {
-                Section("История взвешиваний") {
+            if !readings.isEmpty {
+                Section {
                     ForEach(readings) { reading in
                         HStack {
                             Text(reading.date.formatted(date: .abbreviated, time: .shortened))
@@ -88,9 +89,18 @@ struct BodyView: View {
                         .font(.subheadline)
                     }
                     .onDelete { offsets in
-                        for index in offsets { context.delete(readings[index]) }
+                        // Сначала собираем удаляемые записи, потом удаляем: индексы относятся к списку до удаления.
+                        let doomed = offsets.map { readings[$0] }
+                        for reading in doomed {
+                            HealthKitService.shared.deleteScaleReading(date: reading.date)
+                            context.delete(reading)
+                        }
                         try? context.save()
                     }
+                } header: {
+                    Text("История взвешиваний")
+                } footer: {
+                    Text("Смахните влево, чтобы удалить взвешивание — оно удалится и из «Здоровья».")
                 }
             }
         }

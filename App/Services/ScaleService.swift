@@ -169,13 +169,34 @@ enum ScaleImporter {
         let height = Prefs.double(Prefs.heightCm, Prefs.defaultHeight)
         let composition = BodyComposition.estimate(weight: result.weight, impedance: result.impedance,
                                                    heightCm: height, male: Prefs.isMale)
+        let context = MainStore.shared.container.mainContext
+        // Защита от двойной записи одного взвешивания (весы повторяют рассылку результата).
+        let since = result.date.addingTimeInterval(-120)
+        let recent = (try? context.fetch(FetchDescriptor<ScaleReading>(predicate: #Predicate { $0.date >= since }))) ?? []
+        if let twin = recent.first(where: { abs($0.weight - result.weight) < 0.11 }) {
+            if twin.impedance == nil, let impedance = result.impedance {
+                // Пришёл тот же вес, но уже с импедансом — дополняем запись, а не создаём новую.
+                let better = BodyComposition.estimate(weight: result.weight, impedance: impedance,
+                                                      heightCm: height, male: Prefs.isMale)
+                twin.impedance = impedance
+                twin.fatPercent = better.fatPercent
+                twin.leanKg = better.leanKg
+                twin.waterPercent = better.waterPercent
+                twin.bmi = better.bmi
+                try? context.save()
+                // Вес в «Здоровье» уже записан — добавляем только состав тела.
+                HealthKitService.shared.saveScaleReading(date: twin.date, weight: twin.weight,
+                                                         fatPercent: better.fatPercent, leanKg: better.leanKg,
+                                                         includeWeight: false)
+            }
+            return
+        }
         let reading = ScaleReading(date: result.date, weight: result.weight)
         reading.impedance = result.impedance
         reading.fatPercent = composition.fatPercent
         reading.leanKg = composition.leanKg
         reading.waterPercent = composition.waterPercent
         reading.bmi = composition.bmi
-        let context = MainStore.shared.container.mainContext
         context.insert(reading)
         try? context.save()
         HealthKitService.shared.saveScaleReading(date: result.date, weight: result.weight,
