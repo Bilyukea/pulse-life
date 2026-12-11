@@ -188,7 +188,7 @@ private struct PurchaseListView: View {
                     Label("Новая покупка", systemImage: "plus")
                 }
             } footer: {
-                Text("Чек можно ввести построчно или только суммой. Фото чека и автоматическая выгрузка из Lidl Plus и Biedronka появятся вместе с сервером.")
+                Text("Чек можно ввести построчно или только суммой. Чеки Biedronka и Lidl приходят сами с сервера (Настройки → Чеки Biedronka и Lidl); потяните список вниз, чтобы обновить.")
             }
             ForEach(months) { group in
                 Section {
@@ -197,14 +197,22 @@ private struct PurchaseListView: View {
                             PurchaseEditorView(purchase: purchase, draft: nil, onSaved: nil)
                         } label: {
                             HStack {
+                                ChainBadge(chain: purchase.chain)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(purchase.store.isEmpty ? "Без магазина" : purchase.store)
-                                    Text(purchase.date.formatted(date: .abbreviated, time: .omitted) +
-                                         (purchase.lines.isEmpty ? "" : " · \(purchase.lines.count) поз."))
+                                    Text(purchase.date.formatted(date: .abbreviated, time: purchase.isImported ? .shortened : .omitted) +
+                                         (purchase.lines.isEmpty ? "" : " · \(purchase.lines.count) поз.") +
+                                         (purchase.branch.isEmpty ? "" : " · \(purchase.branch)"))
                                         .font(.caption).foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
                                 Spacer()
-                                Text(money(purchase.total))
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(money(purchase.total))
+                                    if purchase.discount > 0 {
+                                        Text("−\(money(purchase.discount))").font(.caption).foregroundStyle(.green)
+                                    }
+                                }
                             }
                         }
                     }
@@ -221,9 +229,36 @@ private struct PurchaseListView: View {
                 }
             }
         }
+        .refreshable {
+            await ReceiptsService.shared.syncWithServerFetch()
+        }
         .sheet(item: $newDraft) { draft in
             NavigationStack { PurchaseEditorView(purchase: nil, draft: draft, onSaved: nil) }
         }
+    }
+}
+
+/// Значок сети в списке чеков.
+struct ChainBadge: View {
+    let chain: String
+
+    var body: some View {
+        switch chain {
+        case "biedronka":
+            badge("B", color: .red)
+        case "lidl":
+            badge("L", color: .blue)
+        default:
+            Image(systemName: "cart").foregroundStyle(.secondary).frame(width: 26)
+        }
+    }
+
+    private func badge(_ letter: String, color: Color) -> some View {
+        Text(letter)
+            .font(.caption.bold())
+            .foregroundStyle(.white)
+            .frame(width: 26, height: 26)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -278,14 +313,20 @@ struct PurchaseEditorView: View {
                             .onChange(of: line.name) { _, name in
                                 if line.category == .other { line.category = FoodCategory.guess(name) }
                             }
+                        if let discount = line.discount, discount > 0 {
+                            Text("скидка \(money(discount)) · оплачено \(money(line.total))")
+                                .font(.caption).foregroundStyle(.green)
+                        }
                         HStack {
                             TextField("1", value: $line.quantity, format: .number)
                                 .keyboardType(.decimalPad)
                                 .frame(width: 50)
+                                .onChange(of: line.quantity) { _, _ in line.paid = nil; line.discount = nil }
                             Text("×")
                             TextField("0,00", value: $line.price, format: .number.precision(.fractionLength(2)))
                                 .keyboardType(.decimalPad)
                                 .frame(width: 80)
+                                .onChange(of: line.price) { _, _ in line.paid = nil; line.discount = nil }
                             Text("zł")
                             Spacer()
                             Picker("", selection: $line.category) {
@@ -315,6 +356,16 @@ struct PurchaseEditorView: View {
             }
             Section {
                 LabeledContent("Итого", value: money(total))
+                if let purchase, purchase.discount > 0 {
+                    LabeledContent("Скидки по чеку", value: money(purchase.discount))
+                }
+                if let purchase, !purchase.branch.isEmpty {
+                    LabeledContent("Магазин", value: purchase.branch)
+                }
+            } footer: {
+                if purchase?.isImported == true {
+                    Text("Чек загружен с сервера. Можно поправить категории — приложение их запомнит для следующих чеков.")
+                }
             }
         }
         .navigationTitle(purchase == nil ? "Новая покупка" : "Покупка")
@@ -338,8 +389,15 @@ struct PurchaseEditorView: View {
         target.date = date
         target.store = store.trimmingCharacters(in: .whitespaces)
         let cleaned = lines.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty && $0.price > 0 }
+        // Запоминаем исправленные вручную категории — следующие чеки с этим товаром разложатся так же.
+        let before = Dictionary((purchase?.lines ?? []).map { ($0.id, $0.category) }, uniquingKeysWith: { a, _ in a })
+        for line in cleaned where before[line.id].map({ $0 != line.category }) ?? (line.category != .other) {
+            CategoryMemory.remember(line.category, for: line.name)
+        }
+        let importedTotal = target.isImported && cleaned.allSatisfy({ $0.paid != nil }) ? target.total : nil
         target.lines = cleaned
         if cleaned.isEmpty { target.total = manualTotal ?? 0 }
+        if let importedTotal, cleaned.count == (purchase?.lines.count ?? -1) { target.total = importedTotal }
         try? context.save()
         onSaved?()
         dismiss()

@@ -46,6 +46,7 @@ struct RootView: View {
             if phase == .active {
                 WatchImporter.importPendingWater()
                 SnapshotService.refresh()
+                ReceiptsService.shared.syncIfNeeded()
             }
         }
     }

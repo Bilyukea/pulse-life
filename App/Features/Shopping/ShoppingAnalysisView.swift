@@ -27,6 +27,13 @@ struct ShoppingAnalysisView: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink {
+                    ChainAnalyticsView()
+                } label: {
+                    Label("Biedronka и Lidl: подробный анализ", systemImage: "chart.bar.doc.horizontal")
+                }
+            }
             if purchases.isEmpty {
                 Text("Пока нет покупок. Добавьте чек во вкладке «Покупки».").foregroundStyle(.secondary)
             } else {
@@ -232,7 +239,7 @@ struct PriceHistory: Identifiable {
     }
 }
 
-private struct PriceHistoryView: View {
+struct PriceHistoryView: View {
     let item: PriceHistory
 
     var body: some View {

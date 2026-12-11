@@ -156,10 +156,15 @@ struct SettingsView: View {
                             .frame(width: 100)
                     }
                     TextField("Магазины через запятую", text: $stores, axis: .vertical)
+                    NavigationLink {
+                        ReceiptsSettingsView()
+                    } label: {
+                        Label("Чеки Biedronka и Lidl", systemImage: "doc.text.magnifyingglass")
+                    }
                 } header: {
                     Text("Покупки")
                 } footer: {
-                    Text("Магазины появятся в списке покупок и в чеках.")
+                    Text("Магазины появятся в списке покупок и в чеках. Чеки Biedronka и Lidl приходят автоматически с сервера Pulse Receipts.")
                 }
 
                 Section {

@@ -264,29 +264,80 @@ enum FoodCategory: String, CaseIterable, Identifiable, Codable {
 
     var id: String { rawValue }
 
-    /// Угадывает категорию по названию (русские и польские слова).
+    /// Угадывает категорию по названию: сначала то, что пользователь уже исправлял,
+    /// затем словарь русских и польских слов (в том числе кассовые сокращения Biedronka и Lidl).
     static func guess(_ name: String) -> FoodCategory {
-        let text = name.lowercased()
+        if let remembered = CategoryMemory.category(for: name) { return remembered }
+        let text = String(name.lowercased().map { polishFold[$0] ?? $0 })
+        // Кассовые названия часто без пробелов («SerRicottGalb»), поэтому для коротких корней — начало строки.
+        let prefixRules: [(FoodCategory, [String])] = [
+            (.dairy, ["ser", "jaj", "jog", "mlek", "masl"]),
+            (.bakery, ["chleb", "bulk", "bagiet"]),
+        ]
         let rules: [(FoodCategory, [String])] = [
-            (.coffee, ["кофе", "kawa", "чай", "herbata"]),
+            (.coffee, ["кофе", "чай", "kawa", "herbat", "cappucc", "espresso", "nescaf"]),
+            (.fish, ["рыб", "лосос", "тунец", "треск", "сельд", "кревет", "ryba", "rybn", "losos", "tunczyk", "dorsz",
+                     "sledz", "makrel", "krewet", "pstrag", "mintaj", "surimi"]),
             (.meat, ["мясо", "кури", "говя", "свин", "фарш", "колбас", "сосис", "ветчин", "бекон",
-                     "mięs", "kurcz", "wołow", "wieprz", "kiełbas", "szynk", "parów", "boczek"]),
-            (.fish, ["рыб", "лосос", "тунец", "треск", "сельд", "кревет", "ryba", "łosoś", "tuńczyk", "dorsz", "śledź"]),
+                     "mies", "kurcz", "wolow", "wieprz", "kielbas", "szynk", "parow", "boczek", "golonk", "schab",
+                     "filet", "piers", "udk", "skrzyd", "mielon", "kabanos", "salami", "pasztet", "indyk", "karkow",
+                     "poledwic", "parowk", "frankfurt"]),
             (.dairy, ["молок", "кефир", "йогурт", "творог", "сыр", "сметан", "сливк", "масло слив", "яйц",
-                      "mleko", "kefir", "jogurt", "twaróg", "ser ", "śmietan", "masło", "jaja", "jajka"]),
+                      "mleko", "kefir", "jogurt", "twarog", "smietan", "maslo", "jaja", "jajka", "mozzarel", "ricott",
+                      "burrat", "gouda", "feta", "skyr", "maslank", "serek", "edam", "parmez", "camembert", "mascarpone",
+                      "danone", "actimel", "zsiadle"]),
             (.produce, ["овощ", "фрукт", "яблок", "банан", "помидор", "огур", "картоф", "морков", "лук", "капуст",
-                        "авокад", "ягод", "jabł", "banan", "pomidor", "ogór", "ziemniak", "marchew", "cebul",
-                        "kapust", "awokado", "owoc", "warzyw"]),
-            (.bakery, ["хлеб", "батон", "булк", "рис", "греч", "овся", "макарон", "мука", "chleb", "bułk",
-                       "ryż", "kasza", "płatki", "makaron", "mąka"]),
-            (.sweets, ["шоколад", "конфет", "печень", "торт", "мороже", "czekolad", "cukierk", "ciastk", "lody"]),
-            (.drinks, ["вода", "сок", "пиво", "вино", "напит", "woda", "sok", "piwo", "wino", "napój"]),
-            (.household, ["бумаг", "мыло", "шампун", "порош", "губк", "papier", "mydło", "szampon", "proszek"]),
+                        "авокад", "ягод", "орех", "jabl", "banan", "pomidor", "ogor", "ziemniak", "marchew", "cebul",
+                        "kapust", "awokado", "owoc", "warzyw", "papryk", "salat", "czosnek", "cytryn", "pomarancz",
+                        "mandaryn", "kiwi", "winogr", "borowk", "malin", "truskaw", "brokul", "cukini", "pieczark",
+                        "kalafior", "szpinak", "rzodkiew", "seler", "burak", "gruszk", "sliwk", "orzech", "migdal",
+                        "pestki", "rukol", "koperek", "pietruszk", "limonk", "ananas", "mango", "arbuz", "granat"]),
+            (.bakery, ["хлеб", "батон", "булк", "рис", "греч", "овся", "макарон", "мука", "pieczyw", "kajzer",
+                       "ryz", "kasza", "platki", "makaron", "maka", "tortill", "musli", "owsian", "grahamk", "croissant",
+                       "rogal", "kuskus", "bulgur", "spaghet", "penne"]),
+            (.sweets, ["шоколад", "конфет", "печень", "торт", "мороже", "czekolad", "cukierk", "ciast", "lody",
+                       "wafel", "wafl", "baton", "zelk", "chips", "paluszk", "draze", "pralin", "drozdzowk", "paczek",
+                       "dzem", "miod", "nutella", "krem czek", "biszkopt", "herbatnik"]),
+            (.drinks, ["вода", "сок", "пиво", "вино", "напит", "woda", "sok ", "soki", "piwo", "wino", "napoj",
+                       "cola", "pepsi", "lemoniad", "nektar", "oranzad", "izoton", "energet", "tonic", "kombucha"]),
+            (.ready, ["pizza", "pierog", "salatk", "kanapk", "zupa", "gotow", "hummus", "sushi", "kebab", "nalesnik",
+                      "lazania", "lasagne", "frytk", "burger", "zapiekank", "готов", "пицц"]),
+            (.household, ["бумаг", "мыло", "шампун", "порош", "губк", "papier", "mydlo", "szampon", "proszek",
+                          "recznik", "worki", "plyn", "kapsulk", "chusteczk", "folia", "gabk", "tabletki", "pasta do",
+                          "dezodor", "zel pod", "odswiez", "zmywak", "sciere", "baterie", "zarowk"]),
         ]
         for (category, words) in rules where words.contains(where: { text.contains($0) }) {
             return category
         }
+        for (category, prefixes) in prefixRules where prefixes.contains(where: { text.hasPrefix($0) }) {
+            return category
+        }
         return .other
+    }
+}
+
+private let polishFold: [Character: Character] = [
+    "ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o", "ś": "s", "ź": "z", "ż": "z",
+]
+
+/// Запоминает категории, которые пользователь исправил вручную, — чтобы следующий чек с тем же товаром
+/// разложился правильно.
+enum CategoryMemory {
+    private static let key = "shopping.categoryMemory"
+
+    static func normalized(_ name: String) -> String {
+        name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func category(for name: String) -> FoodCategory? {
+        let map = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        return map[normalized(name)].flatMap(FoodCategory.init(rawValue:))
+    }
+
+    static func remember(_ category: FoodCategory, for name: String) {
+        var map = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        map[normalized(name)] = category.rawValue
+        UserDefaults.standard.set(map, forKey: key)
     }
 }
 
@@ -294,11 +345,17 @@ struct PurchaseLine: Codable, Hashable, Identifiable {
     var id = UUID()
     var name: String
     var quantity: Double = 1
-    /// Цена за единицу.
+    /// Цена за единицу (до скидки).
     var price: Double
     var category: FoodCategory = .other
+    /// Скидка по строке, zł (из чеков магазинов).
+    var discount: Double?
+    /// Сколько реально заплачено за строку (после скидки), если известно.
+    var paid: Double?
+    var ean: String?
+    var isWeight: Bool?
 
-    var total: Double { quantity * price }
+    var total: Double { paid ?? quantity * price }
 }
 
 /// Покупка (чек): магазин, дата, сумма и, по возможности, строки.
@@ -310,6 +367,14 @@ final class Purchase {
     var total: Double = 0
     var note: String = ""
     var linesData: Data = Data()
+    /// Идентификатор чека на сервере сбора («lidl:…», «biedronka:…»); пусто для введённых вручную.
+    var externalId: String = ""
+    /// Сеть: "biedronka" / "lidl" / "".
+    var chain: String = ""
+    /// Адрес или номер магазина сети.
+    var branch: String = ""
+    /// Общая скидка по чеку, zł.
+    var discount: Double = 0
 
     init(date: Date = Date(), store: String, total: Double) {
         self.date = date
@@ -324,6 +389,8 @@ final class Purchase {
             if !newValue.isEmpty { total = newValue.reduce(0) { $0 + $1.total } }
         }
     }
+
+    var isImported: Bool { !externalId.isEmpty }
 }
 
 /// Строка списка покупок.
