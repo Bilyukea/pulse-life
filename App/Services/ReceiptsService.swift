@@ -216,7 +216,7 @@ final class ReceiptsService: ObservableObject {
         purchase.total = dto.total   // итог чека, как на кассе
     }
 
-    static func chainTitle(_ chain: String) -> String {
+    nonisolated static func chainTitle(_ chain: String) -> String {
         switch chain {
         case "biedronka": return "Biedronka"
         case "lidl": return "Lidl"

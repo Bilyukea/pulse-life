@@ -379,7 +379,7 @@ struct ChainStats {
         var id: String { chain + "|" + name }
     }
 
-    static let colorScale: KeyValuePairs<String, Color> = ["Biedronka": .red, "Lidl": .blue]
+    static var colorScale: KeyValuePairs<String, Color> { ["Biedronka": .red, "Lidl": .blue] }
 
     let receipts: [Receipt]
     let chains: [String]
