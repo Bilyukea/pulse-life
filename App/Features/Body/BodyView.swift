@@ -16,7 +16,7 @@ struct BodyView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(scale.status).font(.subheadline)
                         if let live = scale.liveWeight, scale.isScanning {
-                            Text("\(live.formatted(.number.precision(.fractionLength(1)))) кг")
+                            Text(live.bodyMassText)
                                 .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
                         }
                     }
@@ -35,12 +35,12 @@ struct BodyView: View {
             if let last = readings.first {
                 Section("Последнее взвешивание") {
                     LabeledContent("Дата", value: last.date.formatted(date: .abbreviated, time: .shortened))
-                    LabeledContent("Вес", value: "\(last.weight.formatted(.number.precision(.fractionLength(1)))) кг")
+                    LabeledContent("Вес", value: last.weight.bodyMassText)
                     if let fat = last.fatPercent {
                         LabeledContent("Жир", value: "\(fat.formatted(.number.precision(.fractionLength(1)))) %")
                     }
                     if let lean = last.leanKg {
-                        LabeledContent("Сухая масса", value: "\(lean.formatted(.number.precision(.fractionLength(1)))) кг")
+                        LabeledContent("Сухая масса", value: lean.bodyMassText)
                     }
                     if let water = last.waterPercent {
                         LabeledContent("Вода", value: "\(water.formatted(.number.precision(.fractionLength(1)))) %")
@@ -81,7 +81,7 @@ struct BodyView: View {
                         HStack {
                             Text(reading.date.formatted(date: .abbreviated, time: .shortened))
                             Spacer()
-                            Text("\(reading.weight.formatted(.number.precision(.fractionLength(1)))) кг")
+                            Text(reading.weight.bodyMassText)
                             if let fat = reading.fatPercent {
                                 Text("· \(Int(fat.rounded())) %").foregroundStyle(.secondary)
                             }

@@ -110,7 +110,8 @@ final class ScaleService: NSObject, ObservableObject, CBCentralManagerDelegate {
         let unit = bytes[0]
         let flags = bytes[1]
         let raw = Double(UInt16(bytes[11]) | UInt16(bytes[12]) << 8)
-        let weight = unit == 0x03 ? raw * 0.01 * 0.453592 : raw * 0.01 / 2.0
+        // Весы считают с шагом 5 г; храним и показываем вес с точностью 50 г.
+        let weight = (unit == 0x03 ? raw * 0.01 * 0.453592 : raw * 0.01 / 2.0).roundedTo50g
         let hasImpedance = flags & (1 << 1) != 0
         let stabilized = flags & (1 << 5) != 0
         let removed = flags & (1 << 7) != 0
@@ -151,7 +152,7 @@ final class ScaleService: NSObject, ObservableObject, CBCentralManagerDelegate {
         lastSavedKey = key
         sawLiveMeasurement = false
         lastResult = result
-        status = "Готово: \(result.weight.formatted(.number.precision(.fractionLength(1)))) кг"
+        status = "Готово: \(result.weight.bodyMassText)"
         onResult?(result)
     }
 }
@@ -173,7 +174,7 @@ enum ScaleImporter {
         // Защита от двойной записи одного взвешивания (весы повторяют рассылку результата).
         let since = result.date.addingTimeInterval(-120)
         let recent = (try? context.fetch(FetchDescriptor<ScaleReading>(predicate: #Predicate { $0.date >= since }))) ?? []
-        if let twin = recent.first(where: { abs($0.weight - result.weight) < 0.11 }) {
+        if let twin = recent.first(where: { abs($0.weight - result.weight) < 0.06 }) {
             if twin.impedance == nil, let impedance = result.impedance {
                 // Пришёл тот же вес, но уже с импедансом — дополняем запись, а не создаём новую.
                 let better = BodyComposition.estimate(weight: result.weight, impedance: impedance,

@@ -46,3 +46,16 @@ enum HRZone {
         }
     }
 }
+
+
+// MARK: - Масса тела с точностью 50 г
+
+extension Double {
+    /// Округление массы тела до 50 г (0,05 кг) — точность, с которой хранится и показывается вес.
+    var roundedTo50g: Double { (self * 20).rounded() / 20 }
+
+    /// «82,35 кг» — вес с шагом 50 г.
+    var bodyMassText: String {
+        "\(roundedTo50g.formatted(.number.precision(.fractionLength(2)))) кг"
+    }
+}

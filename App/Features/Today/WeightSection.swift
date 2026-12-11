@@ -9,11 +9,11 @@ struct WeightSection: View {
         if let last = health.weights.last {
             Section("Вес") {
                 HStack {
-                    Text("\(last.kg.formatted(.number.precision(.fractionLength(1)))) кг")
+                    Text(last.kg.bodyMassText)
                         .font(.title3.bold())
                     Spacer()
                     if let trend = health.weeklyTrend {
-                        Text("\(trend > 0 ? "+" : "")\(trend.formatted(.number.precision(.fractionLength(1)))) кг за неделю")
+                        Text("\(trend > 0 ? "+" : "")\(trend.roundedTo50g.formatted(.number.precision(.fractionLength(2)))) кг за неделю")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

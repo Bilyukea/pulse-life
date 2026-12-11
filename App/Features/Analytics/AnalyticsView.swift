@@ -242,11 +242,11 @@ struct BodyAnalytics: View {
     var body: some View {
         Section {
             if let last = weights.last {
-                LabeledContent("Вес", value: "\(last.kg.formatted(.number.precision(.fractionLength(1)))) кг")
+                LabeledContent("Вес", value: last.kg.bodyMassText)
                 if let first = weights.first, weights.count > 1 {
                     let change = last.kg - first.kg
                     LabeledContent("Изменение за период",
-                                   value: "\(change > 0 ? "+" : "")\(change.formatted(.number.precision(.fractionLength(1)))) кг")
+                                   value: "\(change > 0 ? "+" : "")\(change.roundedTo50g.formatted(.number.precision(.fractionLength(2)))) кг")
                     let weeks = max(last.date.timeIntervalSince(first.date) / (7 * 86400), 1)
                     LabeledContent("Темп",
                                    value: "\((change / weeks).formatted(.number.precision(.fractionLength(2)))) кг/нед")
