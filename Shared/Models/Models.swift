@@ -418,11 +418,21 @@ final class ShoppingItem {
     var isBought: Bool = false
     var createdAt: Date = Date()
     var boughtAt: Date?
+    /// Сколько штук купить.
+    var count: Int = 1
+    /// Категория (rawValue FoodCategory); пусто — угадывается по названию.
+    var categoryRaw: String = ""
+    /// Ориентировочная цена за единицу по последнему чеку, zł. 0 — неизвестна.
+    var priceHint: Double = 0
 
     init(name: String, quantity: String = "", store: String = "") {
         self.name = name
         self.quantity = quantity
         self.store = store
         self.createdAt = Date()
+    }
+
+    var category: FoodCategory {
+        FoodCategory(rawValue: categoryRaw) ?? FoodCategory.guess(name)
     }
 }
