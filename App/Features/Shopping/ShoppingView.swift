@@ -313,6 +313,21 @@ struct PurchaseEditorView: View {
                             .onChange(of: line.name) { _, name in
                                 if line.category == .other { line.category = FoodCategory.guess(name) }
                             }
+                        Menu {
+                            Picker("Категория", selection: $line.category) {
+                                ForEach(FoodCategory.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "tag")
+                                Text(line.category.rawValue)
+                                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                            }
+                            .font(.caption)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.accentColor.opacity(0.15), in: Capsule())
+                        }
                         if let discount = line.discount, discount > 0 {
                             Text("скидка \(money(discount)) · оплачено \(money(line.total))")
                                 .font(.caption).foregroundStyle(.green)
@@ -329,15 +344,19 @@ struct PurchaseEditorView: View {
                                 .onChange(of: line.price) { _, _ in line.paid = nil; line.discount = nil }
                             Text("zł")
                             Spacer()
-                            Picker("", selection: $line.category) {
-                                ForEach(FoodCategory.allCases) { Text($0.rawValue).tag($0) }
-                            }
-                            .labelsHidden()
+                            Text(money(line.total))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
                         }
                         .font(.subheadline)
                     }
+                    .contextMenu {
+                        Button("Удалить строку", role: .destructive) {
+                            let id = line.id
+                            lines.removeAll { $0.id == id }
+                        }
+                    }
                 }
-                .onDelete { lines.remove(atOffsets: $0) }
                 Button {
                     lines.append(PurchaseLine(name: "", price: 0))
                 } label: {
@@ -346,7 +365,7 @@ struct PurchaseEditorView: View {
             } header: {
                 Text("Строки чека")
             } footer: {
-                Text("Цена — за единицу; по строкам строится история цен.")
+                Text("Цена — за единицу; по строкам строится история цен. Категорию можно поменять — приложение запомнит её для этого товара. Удалить строку: долгое нажатие на неё.")
             }
             if lines.isEmpty {
                 Section("Или только сумма") {
