@@ -324,6 +324,7 @@ struct IngredientPickerView: View {
     let onAdd: (DishIngredient) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
     @Query(sort: \Product.name) private var products: [Product]
     @State private var query = ""
     @State private var picked: Product?
@@ -336,6 +337,12 @@ struct IngredientPickerView: View {
         return products.filter {
             $0.name.localizedCaseInsensitiveContains(trimmed) || $0.brand.localizedCaseInsensitiveContains(trimmed)
         }
+    }
+
+    /// Встроенный справочник: то, чего ещё нет в своей базе.
+    private var referenceShown: [ReferenceFood] {
+        let own = Set(products.map { ReferenceFoods.normalize($0.name) })
+        return ReferenceFoods.search(trimmed).filter { !own.contains(ReferenceFoods.normalize($0.name)) }
     }
 
     var body: some View {
@@ -359,12 +366,32 @@ struct IngredientPickerView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                if !referenceShown.isEmpty {
+                    Section("Справочник КБЖУ") {
+                        ForEach(referenceShown) { food in
+                            Button {
+                                picked = ReferenceFoods.product(for: food, in: context)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(food.name)
+                                        Text(food.detail).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text("\(Int(food.kcal.rounded())) ккал/100 г")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
                 Section {
                     Button("Создать новый продукт") {
                         draft = ProductDraft(name: trimmed)
                     }
                 } footer: {
-                    Text("Здесь продукты из вашей базы. Продукт из интернета или по штрихкоду сначала добавьте через «Добавить» на экране дня — он появится и здесь.")
+                    Text("Здесь ваша база и встроенный справочник КБЖУ. Упакованный товар из интернета или по штрихкоду сначала добавьте через «Добавить» на экране дня — он появится и здесь.")
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Название продукта")

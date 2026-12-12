@@ -8,6 +8,8 @@ enum ProductSource: String, CaseIterable {
     case openFoodFacts, usda, label, manual
     /// Продукт, представляющий блюдо (КБЖУ на 100 г готового блюда).
     case dish
+    /// Встроенный справочник КБЖУ.
+    case reference
 }
 
 enum MealType: String, CaseIterable, Identifiable {

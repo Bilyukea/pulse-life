@@ -13,6 +13,7 @@ struct OnlineFood: Identifiable {
     var fat: Double
     var carbs: Double
     var servingGrams: Double?
+    var waterPercent: Double = 0
 }
 
 /// Выбор продукта: своя база (избранное, недавние, частые), поиск в интернете, сканер, ручной ввод.
@@ -36,6 +37,7 @@ struct AddFoodView: View {
     @State private var usdaMessage: String?
     @State private var offMessage: String?
     @State private var isSearchingOnline = false
+    @AppStorage(Prefs.usdaEnabled) private var usdaEnabled = false
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
 
@@ -60,6 +62,18 @@ struct AddFoodView: View {
             .sorted { ($0.entries ?? []).count > ($1.entries ?? []).count }
             .prefix(10)
             .map { $0 }
+    }
+
+    /// Встроенный справочник КБЖУ — основная база; то, что уже есть в своей базе, не дублируется.
+    private var referenceResults: [OnlineFood] {
+        let own = Set(products.map { ReferenceFoods.normalize($0.name) })
+        return ReferenceFoods.search(trimmed)
+            .filter { !own.contains(ReferenceFoods.normalize($0.name)) }
+            .map { food in
+                OnlineFood(name: food.name, detail: food.detail, source: .reference,
+                           kcal: food.kcal, protein: food.protein, fat: food.fat, carbs: food.carbs,
+                           servingGrams: food.pieceGrams, waterPercent: food.waterPercent)
+            }
     }
 
     private var found: [Product] {
@@ -94,6 +108,7 @@ struct AddFoodView: View {
                     }
                 } else {
                     group("Своя база", found)
+                    referenceSection
                     onlineSections
                     Section {
                         Button("Создать «\(trimmed)» вручную") { draft = ProductDraft(name: trimmed) }
@@ -138,12 +153,34 @@ struct AddFoodView: View {
     // MARK: - Поиск в интернете
 
     @ViewBuilder
+    private var referenceSection: some View {
+        let results = referenceResults
+        if !results.isEmpty {
+            Section {
+                ForEach(results) { food in onlineRow(food) }
+            } header: {
+                Text("Справочник КБЖУ")
+            } footer: {
+                Text("Значения на 100 г. У напитков — на 100 мл.")
+            }
+        }
+    }
+
+    @ViewBuilder
     private var onlineSections: some View {
         if isSearchingOnline {
             Section {
                 HStack(spacing: 12) {
                     ProgressView()
-                    Text("Ищу в USDA и Open Food Facts…").foregroundStyle(.secondary)
+                    Text(usdaEnabled ? "Ищу в Open Food Facts и USDA…" : "Ищу в Open Food Facts…").foregroundStyle(.secondary)
+                }
+            }
+        }
+        if !offResults.isEmpty || offMessage != nil {
+            Section("Open Food Facts — упакованные") {
+                ForEach(offResults) { food in onlineRow(food) }
+                if let offMessage {
+                    Text(offMessage).font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
@@ -154,17 +191,9 @@ struct AddFoodView: View {
                     Text(usdaMessage).font(.footnote).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("USDA — базовые продукты")
+                Text("USDA — дополнительная база")
             } footer: {
                 if !usdaResults.isEmpty { Text("Значения на 100 г, справочник Минсельхоза США.") }
-            }
-        }
-        if !offResults.isEmpty || offMessage != nil {
-            Section("Open Food Facts — упакованные") {
-                ForEach(offResults) { food in onlineRow(food) }
-                if let offMessage {
-                    Text(offMessage).font(.footnote).foregroundStyle(.secondary)
-                }
             }
         }
     }
@@ -202,7 +231,8 @@ struct AddFoodView: View {
         isSearchingOnline = true
         let english = FoodTranslator.english(for: text)
 
-        async let usda = Self.searchUSDA(english)
+        let useUSDA = usdaEnabled
+        async let usda = Self.searchUSDA(useUSDA ? english : nil)
         async let off = Self.searchOFF(text)
         let (usdaResult, offResult) = await (usda, off)
         if Task.isCancelled { return }
@@ -217,7 +247,9 @@ struct AddFoodView: View {
                            detail: "USDA", source: .usda,
                            kcal: food.kcal, protein: food.protein, fat: food.fat, carbs: food.carbs)
             }
-            if english == nil {
+            if !useUSDA {
+                usdaMessage = nil
+            } else if english == nil {
                 usdaMessage = "Для поиска в USDA нет перевода этого слова — попробуйте написать по-английски (например, raspberries)."
             } else if foods.isEmpty {
                 usdaMessage = "В USDA ничего не найдено по запросу «\(english ?? "")»."
@@ -259,7 +291,13 @@ struct AddFoodView: View {
             brand = "USDA: " + String(food.name[dot.upperBound...])
         } else {
             name = food.name
-            brand = isUSDA ? "USDA" : (food.detail == "Open Food Facts" ? "" : food.detail)
+            if isUSDA {
+                brand = "USDA"
+            } else if food.source == .reference || food.detail == "Open Food Facts" {
+                brand = ""
+            } else {
+                brand = food.detail
+            }
         }
         if let existing = products.first(where: {
             (!food.barcode.isEmpty && $0.barcode == food.barcode)
@@ -271,6 +309,7 @@ struct AddFoodView: View {
         let product = Product(name: name, brand: brand, barcode: food.barcode,
                               kcal: food.kcal, protein: food.protein, fat: food.fat, carbs: food.carbs,
                               servingGrams: food.servingGrams, source: food.source)
+        product.waterPercent = food.waterPercent
         context.insert(product)
         try? context.save()
         selected = product

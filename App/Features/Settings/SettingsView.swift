@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \DailyGoal.updatedAt, order: .reverse) private var goals: [DailyGoal]
     @AppStorage(USDAClient.keyDefaultsName) private var usdaKey = ""
+    @AppStorage(Prefs.usdaEnabled) private var usdaEnabled = false
 
     // Профиль
     @AppStorage(Prefs.sex) private var sex = Prefs.defaultSex
@@ -184,13 +185,19 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    TextField("Свой ключ USDA (необязательно)", text: $usdaKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    LabeledContent("Справочник КБЖУ", value: "\(ReferenceFoods.all.count) продуктов")
+                    Toggle("Искать ещё и в USDA", isOn: $usdaEnabled)
+                    if usdaEnabled {
+                        TextField("Свой ключ USDA (необязательно)", text: $usdaKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
                 } header: {
                     Text("Поиск продуктов")
                 } footer: {
-                    Text("Без ключа используется общий бесплатный ключ USDA — до 30 поисков в час. Свой ключ бесплатно выдают на api.data.gov/signup.")
+                    Text(usdaEnabled
+                         ? "Сначала ищем во встроенном справочнике, затем в Open Food Facts и в американской базе USDA. Без своего ключа USDA — до 30 поисков в час; ключ бесплатно выдают на api.data.gov/signup."
+                         : "Основная база — встроенный справочник КБЖУ: работает без интернета. Упакованные товары ищутся в Open Food Facts. Американскую базу USDA можно включить как дополнительную.")
                 }
 
                 Section {
