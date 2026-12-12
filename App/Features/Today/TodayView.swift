@@ -67,6 +67,8 @@ private struct DayContent: View {
     @State private var portionTarget: PortionTarget?
     @State private var pendingPortion: PortionTarget?
     @State private var showCooking = false
+    @State private var copySource: FoodEntry?
+    @State private var showCopyDialog = false
 
     init(day: Date) {
         self.day = day
@@ -101,6 +103,10 @@ private struct DayContent: View {
                     onRepeat: { repeatYesterday(meal: meal) },
                     onCompose: { composeTarget = ComposeTarget(meal: meal, rows: food.compactMap { EntrySnapshot($0) }) },
                     onEdit: { editing = $0 },
+                    onCopy: { entry in
+                        copySource = entry
+                        showCopyDialog = true
+                    },
                     onDelete: delete)
             }
 
@@ -138,6 +144,15 @@ private struct DayContent: View {
                 saveWater(ml: ml, date: date, replacing: target.entry)
             }
             .presentationDetents([.medium, .large])
+        }
+        .confirmationDialog("Куда скопировать «\(copySource?.product?.name ?? "запись")»?",
+                            isPresented: $showCopyDialog, titleVisibility: .visible) {
+            ForEach(MealType.allCases) { meal in
+                Button(meal == copySource?.meal ? "\(meal.title) (тот же приём)" : meal.title) {
+                    copyEntry(to: meal)
+                }
+            }
+            Button("Отмена", role: .cancel) { copySource = nil }
         }
         .sheet(item: $composeTarget, onDismiss: presentPendingPortion) { target in
             DishComposerView(rows: target.rows,
@@ -268,6 +283,18 @@ private struct DayContent: View {
         }
     }
 
+    /// Копия записи в выбранный приём пищи: тот же продукт и количество, время — текущее.
+    private func copyEntry(to meal: MealType) {
+        guard let source = copySource else { return }
+        copySource = nil
+        let copy = FoodEntry(product: source.product, amount: source.amount, unit: source.unit,
+                             grams: source.grams, date: stamp, meal: meal)
+        context.insert(copy)
+        HealthKitService.shared.saveFood(copy)
+        DrinkWater.record(for: copy, in: context)
+        saveAndRefresh()
+    }
+
     private func delete(_ entry: FoodEntry) {
         HealthKitService.shared.delete(uid: entry.uid)
         DrinkWater.remove(sourceUID: entry.uid, in: context)
@@ -345,6 +372,7 @@ private struct MealSection: View {
     let onRepeat: () -> Void
     let onCompose: () -> Void
     let onEdit: (FoodEntry) -> Void
+    let onCopy: (FoodEntry) -> Void
     let onDelete: (FoodEntry) -> Void
 
     private var kcal: Double { entries.reduce(0) { $0 + $1.kcal } }
@@ -356,6 +384,14 @@ private struct MealSection: View {
                     .buttonStyle(.plain)
                     .swipeActions {
                         Button("Удалить", role: .destructive) { onDelete(entry) }
+                    }
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            onCopy(entry)
+                        } label: {
+                            Label("Копировать", systemImage: "plus.square.on.square")
+                        }
+                        .tint(.blue)
                     }
             }
             Button(action: onAdd) {
