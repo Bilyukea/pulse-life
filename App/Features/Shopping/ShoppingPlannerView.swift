@@ -1,9 +1,10 @@
 import SwiftUI
 import SwiftData
 
-/// Товар-кандидат в список покупок, собранный из чеков за полгода.
+/// Кандидат в список покупок, собранный из чеков за полгода: базовый продукт
+/// (все привязанные к нему товары вместе) или отдельный товар без привязки.
 struct PlanCandidate: Identifiable {
-    let id: String              // нормализованное название
+    let id: String              // «base|название» для базового продукта, иначе нормализованное название товара
     let name: String
     let category: FoodCategory
     /// В скольких походах в магазин товар был куплен.
@@ -21,6 +22,37 @@ struct PlanCandidate: Identifiable {
     let otherPrice: Double?
     /// Сколько штук обычно берёте за раз.
     let typicalCount: Int
+    /// Это базовый продукт, объединяющий несколько названий с чеков.
+    let isBaseProduct: Bool
+    /// Сколько разных названий с чеков вошло в позицию.
+    let variants: Int
+    /// Средненедельное потребление в базовой единице за период чеков — рекомендованное количество.
+    let weeklyAmount: Double?
+    let weeklyUnit: BaseUnit?
+    /// Сколько в среднем уходит на этот продукт в неделю, zł.
+    let weeklyCost: Double?
+
+    /// Рекомендованное количество считается в кг или литрах (а не в штуках).
+    var isMeasured: Bool { weeklyUnit == .kg || weeklyUnit == .l }
+
+    /// «0,6 кг» — средненедельное потребление.
+    var weeklyText: String? {
+        guard let weeklyAmount, let weeklyUnit, weeklyAmount > 0 else { return nil }
+        let digits = weeklyUnit == .pcs ? 1 : 2
+        return weeklyAmount.formatted(.number.precision(.fractionLength(0...digits))) + " " + weeklyUnit.title
+    }
+
+    /// Сколько штук предложить в список: для штучных — недельное потребление, иначе как обычно берёте.
+    var recommendedCount: Int {
+        if let weeklyAmount, weeklyUnit == .pcs { return min(max(Int(weeklyAmount.rounded()), 1), 99) }
+        return isMeasured ? 1 : typicalCount
+    }
+
+    /// Ориентировочная стоимость одной позиции списка.
+    var positionPrice: Double {
+        if isMeasured, let weeklyCost { return weeklyCost }
+        return price
+    }
 
     var daysSinceLast: Int {
         max(Int(Date().timeIntervalSince(lastDate) / 86_400), 0)
@@ -56,6 +88,22 @@ struct PlanCandidate: Identifiable {
         if (2...4).contains(last) && !(12...14).contains(lastTwo) { return "раза" }
         return "раз"
     }
+}
+
+/// Одна покупка позиции: строка чека с количеством в базовой единице.
+struct PlanTransaction: Identifiable {
+    let id = UUID()
+    let date: Date
+    let store: String
+    let name: String
+    let unit: BaseUnit
+    /// Количество в базовой единице.
+    let amount: Double
+    /// Оплачено за строку после скидок.
+    let paid: Double
+
+    /// Цена за базовую единицу: zł за кг, литр или штуку.
+    var unitPrice: Double? { amount > 0 ? paid / amount : nil }
 }
 
 struct PlanGroup: Identifiable {
@@ -100,29 +148,49 @@ enum ShoppingPlanner {
         var spent = 0.0
         var quantities: [Double] = []
         var stores: [String: StoreStats] = [:]
+        var isBase = false
+        var variants: Set<String> = []
+        /// Куплено в базовых единицах и число строк по каждой единице.
+        var amounts: [BaseUnit: Double] = [:]
+        var unitLines: [BaseUnit: Int] = [:]
     }
 
     static func groups(purchases: [Purchase], excluding existing: Set<String>, now: Date = Date()) -> [PlanGroup] {
         let calendar = Calendar.current
         let since = calendar.date(byAdding: .month, value: -months, to: now) ?? now
         let skip = existing.union(hidden)
+        let links = BaseProductMemory.all()
+        let unitMemory = BaseUnitMemory.all()
         var stats: [String: Stats] = [:]
+        var firstDate = now
 
         for purchase in purchases where purchase.date >= since {
+            if purchase.date < firstDate { firstDate = purchase.date }
             let day = calendar.startOfDay(for: purchase.date)
             var seen = Set<String>()
             for line in purchase.lines {
                 let name = line.name.trimmingCharacters(in: .whitespaces)
                 guard !name.isEmpty else { continue }
-                let key = CategoryMemory.normalized(name)
-                if skip.contains(key) { continue }
-                if serviceWords.contains(where: { key.contains($0) }) { continue }
+                let lineKey = CategoryMemory.normalized(name)
+                if serviceWords.contains(where: { lineKey.contains($0) }) { continue }
+                // Товары, привязанные к базовому продукту, считаются одной позицией.
+                let baseTitle = links[lineKey]
+                let key = baseTitle.map { "base|" + $0.lowercased() } ?? lineKey
+                if skip.contains(key) || skip.contains(lineKey) { continue }
+                if let baseTitle, skip.contains(CategoryMemory.normalized(baseTitle)) { continue }
 
                 var item = stats[key] ?? Stats()
                 if purchase.date >= item.latest {
                     item.latest = purchase.date
-                    item.name = name
+                    item.name = baseTitle ?? name
                     item.category = category(of: line)
+                }
+                item.isBase = baseTitle != nil
+                item.variants.insert(lineKey)
+                let base = line.resolvedBase(memory: unitMemory)
+                if base.amount > 0 {
+                    item.amounts[base.unit, default: 0] += base.amount
+                    item.unitLines[base.unit, default: 0] += 1
                 }
                 item.days.insert(day)
                 item.spent += line.total
@@ -140,9 +208,11 @@ enum ShoppingPlanner {
             }
         }
 
+        // Период, за который есть чеки, в неделях — на него делится купленное.
+        let weeks = max(now.timeIntervalSince(firstDate) / (7 * 86_400), 1)
         var byCategory: [FoodCategory: [PlanCandidate]] = [:]
         for (key, item) in stats {
-            let candidate = makeCandidate(key: key, item: item)
+            let candidate = makeCandidate(key: key, item: item, weeks: weeks)
             byCategory[candidate.category, default: []].append(candidate)
         }
 
@@ -159,6 +229,29 @@ enum ShoppingPlanner {
         return result
     }
 
+    /// Ключ позиции для строки чека: базовый продукт, если товар привязан, иначе сам товар.
+    static func candidateID(for name: String, links: [String: String]) -> String {
+        let lineKey = CategoryMemory.normalized(name.trimmingCharacters(in: .whitespaces))
+        return links[lineKey].map { "base|" + $0.lowercased() } ?? lineKey
+    }
+
+    /// Покупки позиции за последние месяцы, новые сверху.
+    static func transactions(for candidateID: String, purchases: [Purchase], months: Int = 3,
+                             now: Date = Date()) -> [PlanTransaction] {
+        let since = Calendar.current.date(byAdding: .month, value: -months, to: now) ?? now
+        let links = BaseProductMemory.all()
+        let unitMemory = BaseUnitMemory.all()
+        var result: [PlanTransaction] = []
+        for purchase in purchases where purchase.date >= since {
+            for line in purchase.lines where Self.candidateID(for: line.name, links: links) == candidateID {
+                let base = line.resolvedBase(memory: unitMemory)
+                result.append(PlanTransaction(date: purchase.date, store: purchase.store, name: line.name,
+                                              unit: base.unit, amount: base.amount, paid: line.total))
+            }
+        }
+        return result.sorted { $0.date > $1.date }
+    }
+
     private static func category(of line: PurchaseLine) -> FoodCategory {
         if let remembered = CategoryMemory.category(for: line.name) { return remembered }
         return line.category == .other ? FoodCategory.guess(line.name) : line.category
@@ -170,7 +263,7 @@ enum ShoppingPlanner {
         return line.price
     }
 
-    private static func makeCandidate(key: String, item: Stats) -> PlanCandidate {
+    private static func makeCandidate(key: String, item: Stats, weeks: Double) -> PlanCandidate {
         // Где брать: магазин, где покупали чаще; при равенстве — где последняя цена ниже.
         var bestStore = ""
         var best = StoreStats()
@@ -204,10 +297,24 @@ enum ShoppingPlanner {
             typical = min(max(Int(sorted[sorted.count / 2].rounded()), 1), 20)
         }
 
+        // Единица, в которой продукт покупали чаще всего; потребление считается в ней.
+        var unit: BaseUnit?
+        var unitCount = 0
+        for candidate in BaseUnit.allCases {
+            let count = item.unitLines[candidate] ?? 0
+            if count > unitCount {
+                unit = candidate
+                unitCount = count
+            }
+        }
+        let weekly = unit.flatMap { item.amounts[$0] }.map { $0 / weeks }
+
         return PlanCandidate(id: key, name: item.name, category: item.category, receipts: days.count,
                              spent: item.spent, lastDate: item.latest, intervalDays: interval,
                              store: bestStore, price: best.lastPrice, otherStore: otherStore,
-                             otherPrice: otherPrice, typicalCount: typical)
+                             otherPrice: otherPrice, typicalCount: typical,
+                             isBaseProduct: item.isBase, variants: item.variants.count,
+                             weeklyAmount: weekly, weeklyUnit: unit, weeklyCost: item.spent / weeks)
     }
 }
 
@@ -226,6 +333,8 @@ struct ShoppingPlannerView: View {
     /// Выбранные товары: id → сколько штук.
     @State private var needed: [String: Int] = [:]
     @State private var skipped: Set<String> = []
+    /// Позиция, для которой открыта история покупок.
+    @State private var historyCandidate: PlanCandidate?
 
     private var current: PlanGroup? {
         groups.first(where: { $0.category == selected }) ?? groups.first
@@ -237,7 +346,7 @@ struct ShoppingPlannerView: View {
         var sum = 0.0
         for group in groups {
             for candidate in group.candidates {
-                if let count = needed[candidate.id] { sum += candidate.price * Double(count) }
+                if let count = needed[candidate.id] { sum += candidate.positionPrice * Double(count) }
             }
         }
         return sum
@@ -275,6 +384,13 @@ struct ShoppingPlannerView: View {
             .safeAreaInset(edge: .bottom) {
                 summaryBar
             }
+        }
+        .sheet(item: $historyCandidate) { candidate in
+            NavigationStack {
+                PlanHistoryView(candidate: candidate,
+                                transactions: ShoppingPlanner.transactions(for: candidate.id, purchases: purchases))
+            }
+            .presentationDetents([.medium, .large])
         }
         .task {
             guard !loaded else { return }
@@ -316,9 +432,11 @@ struct ShoppingPlannerView: View {
         Section {
             ForEach(pending) { candidate in
                 CandidateRow(candidate: candidate)
+                    .contentShape(Rectangle())
+                    .onTapGesture { historyCandidate = candidate }
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
                         Button {
-                            needed[candidate.id] = candidate.typicalCount
+                            needed[candidate.id] = candidate.recommendedCount
                         } label: {
                             Label("Нужно", systemImage: "cart.badge.plus")
                         }
@@ -350,7 +468,7 @@ struct ShoppingPlannerView: View {
         } header: {
             Text("\(group.category.rawValue): топ-\(group.candidates.count)")
         } footer: {
-            Text("Смахните вправо — нужно, влево — не нужно. «Не предлагать» убирает товар из подсказок насовсем.")
+            Text("Нажатие на позицию — её покупки за три месяца с ценами. Смахните вправо — нужно, влево — не нужно. «Не предлагать» убирает позицию из подсказок насовсем. «В неделю» — среднее потребление за период чеков, оно же предлагается как количество. Товары, привязанные к базовому продукту, считаются вместе.")
         }
 
         if !taken.isEmpty {
@@ -363,7 +481,7 @@ struct ShoppingPlannerView: View {
                             Text(candidate.storeText).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text("×\(needed[candidate.id] ?? 1)")
+                        Text(amountLabel(candidate))
                             .font(.headline)
                             .monospacedDigit()
                     }
@@ -380,7 +498,7 @@ struct ShoppingPlannerView: View {
             } header: {
                 Text("Берём")
             } footer: {
-                Text("Нажатие на строку — плюс одна штука. Смахните влево, чтобы убрать.")
+                Text("Нажатие на строку — плюс одна штука (для весовых — ещё одна недельная порция). Смахните влево, чтобы убрать.")
             }
         }
 
@@ -415,6 +533,15 @@ struct ShoppingPlannerView: View {
 
     // MARK: - Действия
 
+    /// Количество в разделе «Берём»: недельная порция в кг или литрах либо число штук.
+    private func amountLabel(_ candidate: PlanCandidate) -> String {
+        let count = needed[candidate.id] ?? 1
+        if candidate.isMeasured, let weekly = candidate.weeklyText {
+            return count > 1 ? "≈\(weekly) ×\(count)" : "≈\(weekly)"
+        }
+        return "×\(count)"
+    }
+
     /// Следующая категория, в которой ещё есть неразобранные товары.
     private func nextCategory(after category: FoodCategory) -> FoodCategory? {
         guard let index = groups.firstIndex(where: { $0.category == category }) else { return nil }
@@ -429,7 +556,8 @@ struct ShoppingPlannerView: View {
                 let item = ShoppingItem(name: candidate.name, store: candidate.store)
                 item.count = count
                 item.categoryRaw = candidate.category.rawValue
-                item.priceHint = candidate.price
+                item.priceHint = candidate.positionPrice
+                if candidate.isMeasured, let weekly = candidate.weeklyText { item.quantity = "≈\(weekly)" }
                 context.insert(item)
             }
         }
@@ -446,6 +574,9 @@ private struct CandidateRow: View {
             ChainBadge(chain: storeChain(candidate.store))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
+                    if candidate.isBaseProduct {
+                        Image(systemName: "link").font(.caption).foregroundStyle(.green)
+                    }
                     Text(candidate.name).lineLimit(2)
                     if candidate.isDue {
                         Text("пора")
@@ -456,6 +587,10 @@ private struct CandidateRow: View {
                             .foregroundStyle(.orange)
                     }
                 }
+                if let weekly = candidate.weeklyText {
+                    Text("В неделю: ≈\(weekly)" + (candidate.isBaseProduct ? " · \(candidate.variants) назв." : ""))
+                        .font(.caption.bold()).foregroundStyle(.teal)
+                }
                 Text(candidate.frequencyText)
                     .font(.caption).foregroundStyle(.secondary)
                 Text(candidate.storeText)
@@ -463,5 +598,86 @@ private struct CandidateRow: View {
             }
             Spacer()
         }
+    }
+}
+
+/// Покупки позиции за три месяца: узкие строки с количеством, суммой и ценой за кг, литр или штуку.
+private struct PlanHistoryView: View {
+    let candidate: PlanCandidate
+    let transactions: [PlanTransaction]
+
+    @Environment(\.dismiss) private var dismiss
+
+    /// Единица, в которой позицию покупали чаще всего, — по ней считается средняя цена.
+    private var mainUnit: BaseUnit? {
+        var counts: [BaseUnit: Int] = [:]
+        for item in transactions { counts[item.unit, default: 0] += 1 }
+        return BaseUnit.allCases.max { (counts[$0] ?? 0) < (counts[$1] ?? 0) }
+    }
+
+    var body: some View {
+        List {
+            if transactions.isEmpty {
+                Text("За последние три месяца покупок нет.").foregroundStyle(.secondary)
+            } else {
+                if let unit = mainUnit {
+                    summary(unit)
+                }
+                Section {
+                    ForEach(transactions) { item in
+                        row(item)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                    }
+                } header: {
+                    Text("Покупки за 3 месяца")
+                }
+            }
+        }
+        .environment(\.defaultMinListRowHeight, 0)
+        .navigationTitle(candidate.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } }
+        }
+    }
+
+    @ViewBuilder
+    private func summary(_ unit: BaseUnit) -> some View {
+        let same = transactions.filter { $0.unit == unit && $0.amount > 0 }
+        let amount = same.reduce(0) { $0 + $1.amount }
+        let paid = same.reduce(0) { $0 + $1.paid }
+        let prices = same.compactMap(\.unitPrice)
+        if amount > 0 {
+            Section {
+                LabeledContent("Куплено", value: "\(amountText(amount, unit)) за \(money(paid))")
+                LabeledContent("Средняя цена", value: "\(money(paid / amount))/\(unit.title)")
+                if let low = prices.min(), let high = prices.max(), high > low {
+                    LabeledContent("Диапазон", value: "\(money(low)) – \(money(high))/\(unit.title)")
+                }
+            }
+        }
+    }
+
+    private func row(_ item: PlanTransaction) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.name).font(.caption).lineLimit(1)
+                Text("\(item.date.formatted(.dateTime.day().month(.abbreviated))) · \(item.store.isEmpty ? "магазин не указан" : item.store)")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text("\(amountText(item.amount, item.unit)) · \(money(item.paid))")
+                    .font(.caption).monospacedDigit()
+                if let price = item.unitPrice {
+                    Text("\(money(price))/\(item.unit.title)")
+                        .font(.caption2.bold()).monospacedDigit().foregroundStyle(.teal)
+                }
+            }
+        }
+    }
+
+    private func amountText(_ value: Double, _ unit: BaseUnit) -> String {
+        value.formatted(.number.precision(.fractionLength(0...3))) + " " + unit.title
     }
 }
