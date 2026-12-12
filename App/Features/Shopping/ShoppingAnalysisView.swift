@@ -33,6 +33,11 @@ struct ShoppingAnalysisView: View {
                 } label: {
                     Label("Biedronka и Lidl: подробный анализ", systemImage: "chart.bar.doc.horizontal")
                 }
+                NavigationLink {
+                    QuantityAnalysisView()
+                } label: {
+                    Label("Количество: сколько чего куплено", systemImage: "scalemass")
+                }
             }
             if purchases.isEmpty {
                 Text("Пока нет покупок. Добавьте чек во вкладке «Покупки».").foregroundStyle(.secondary)

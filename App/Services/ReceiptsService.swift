@@ -225,15 +225,23 @@ final class ReceiptsService: ObservableObject {
         purchase.branch = Self.branch(from: dto.store, chain: dto.chain)
         purchase.date = Self.parseDate(dto.date) ?? purchase.date
         purchase.discount = dto.discount ?? 0
+        let convert = Prefs.bool(Prefs.convertToBase)
+        let unitMemory = BaseUnitMemory.all()
         purchase.lines = dto.items.map { item in
-            PurchaseLine(name: item.name,
-                         quantity: item.quantity,
-                         price: item.unit_price,
-                         category: FoodCategory.guess(item.name),
-                         discount: (item.discount ?? 0) > 0 ? item.discount : nil,
-                         paid: item.total,
-                         ean: item.ean,
-                         isWeight: item.is_weight)
+            var line = PurchaseLine(name: item.name,
+                                    quantity: item.quantity,
+                                    price: item.unit_price,
+                                    category: FoodCategory.guess(item.name),
+                                    discount: (item.discount ?? 0) > 0 ? item.discount : nil,
+                                    paid: item.total,
+                                    ean: item.ean,
+                                    isWeight: item.is_weight)
+            if convert {
+                let base = BaseUnitResolver.resolve(name: item.name, isWeight: item.is_weight, memory: unitMemory)
+                line.baseUnit = base.unit
+                line.basePerItem = base.perItem
+            }
+            return line
         }
         purchase.total = dto.total   // итог чека, как на кассе
     }

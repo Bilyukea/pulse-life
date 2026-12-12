@@ -57,15 +57,16 @@ enum ExportService {
         for purchase in purchases {
             if purchase.lines.isEmpty {
                 purchaseRows.append([iso.string(from: purchase.date), field(purchase.store), "", "", "", "",
-                                     number(purchase.total)].joined(separator: ","))
+                                     number(purchase.total), "", ""].joined(separator: ","))
             }
             for line in purchase.lines {
                 purchaseRows.append([iso.string(from: purchase.date), field(purchase.store), field(line.name),
                                      field(line.category.rawValue), number(line.quantity), number(line.price),
-                                     number(line.total)].joined(separator: ","))
+                                     number(line.total), line.baseQuantity.map { String(format: "%.3f", $0) } ?? "",
+                                     line.baseUnit?.rawValue ?? ""].joined(separator: ","))
             }
         }
-        write("purchases.csv", "date,store,item,category,quantity,price,total", purchaseRows)
+        write("purchases.csv", "date,store,item,category,quantity,price,total,base_quantity,base_unit", purchaseRows)
 
         let workouts = (try? context.fetch(FetchDescriptor<WorkoutLog>(sortBy: [SortDescriptor(\.start)]))) ?? []
         write("workouts.csv", "start,kind,title,duration_min,avg_hr,max_hr", workouts.map {

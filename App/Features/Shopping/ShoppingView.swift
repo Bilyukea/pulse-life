@@ -155,6 +155,12 @@ struct PurchaseEditorView: View {
     @State private var store: String
     @State private var manualTotal: Double?
     @State private var lines: [PurchaseLine]
+    /// Переводить количество в базовые единицы — общая настройка, действует и для следующих чеков.
+    @AppStorage(Prefs.convertToBase) private var convertToBase = false
+    /// Привязки «товар с чека → базовый продукт»; записываются при сохранении чека.
+    @State private var links = BaseProductMemory.all()
+    @State private var linkLineID: UUID?
+    @State private var newBaseName = ""
 
     init(purchase: Purchase?, draft: PurchaseDraft?, onSaved: (() -> Void)?) {
         self.purchase = purchase
@@ -184,6 +190,9 @@ struct PurchaseEditorView: View {
                         Image(systemName: "chevron.down.circle")
                     }
                 }
+                Toggle("Переводить в базовые единицы", isOn: $convertToBase)
+            } footer: {
+                Text("Количество каждой строки пересчитывается в кг, л или шт.: «Mleko 1L» × 2 → 2 л, весовой товар — в кг. Галочка действует и для следующих чеков, в том числе загружаемых с сервера. Если пересчёт неверный — поправьте количество или единицу в строке, приложение запомнит это для товара.")
             }
             Section {
                 ForEach($lines) { $line in
@@ -191,21 +200,28 @@ struct PurchaseEditorView: View {
                         TextField("Товар", text: $line.name)
                             .onChange(of: line.name) { _, name in
                                 if line.category == .other { line.category = FoodCategory.guess(name) }
+                                if convertToBase, let base = BaseUnitResolver.detect(name: name, isWeight: line.isWeight) {
+                                    line.baseUnit = base.unit
+                                    line.basePerItem = base.perItem
+                                }
                             }
-                        Menu {
-                            Picker("Категория", selection: $line.category) {
-                                ForEach(FoodCategory.allCases) { Text($0.rawValue).tag($0) }
+                        HStack(spacing: 6) {
+                            Menu {
+                                Picker("Категория", selection: $line.category) {
+                                    ForEach(FoodCategory.allCases) { Text($0.rawValue).tag($0) }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "tag")
+                                    Text(line.category.rawValue)
+                                    Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                                }
+                                .font(.caption)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.accentColor.opacity(0.15), in: Capsule())
                             }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "tag")
-                                Text(line.category.rawValue)
-                                Image(systemName: "chevron.up.chevron.down").font(.caption2)
-                            }
-                            .font(.caption)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.accentColor.opacity(0.15), in: Capsule())
+                            baseProductMenu(for: line)
                         }
                         if let discount = line.discount, discount > 0 {
                             Text("скидка \(money(discount)) · оплачено \(money(line.total))")
@@ -228,6 +244,23 @@ struct PurchaseEditorView: View {
                                 .monospacedDigit()
                         }
                         .font(.subheadline)
+                        if convertToBase {
+                            HStack {
+                                Image(systemName: "scalemass")
+                                Text("Всего:")
+                                TextField("0", value: baseQuantity($line), format: .number.precision(.fractionLength(0...3)))
+                                    .keyboardType(.decimalPad)
+                                    .frame(width: 70)
+                                Picker("Единица", selection: baseUnit($line)) {
+                                    ForEach(BaseUnit.allCases) { Text($0.title).tag($0) }
+                                }
+                                .pickerStyle(.menu)
+                                .labelsHidden()
+                                Spacer()
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
                     }
                     .contextMenu {
                         Button("Удалить строку", role: .destructive) {
@@ -238,13 +271,14 @@ struct PurchaseEditorView: View {
                 }
                 Button {
                     lines.append(PurchaseLine(name: "", price: 0))
+                    if convertToBase { fillBase() }
                 } label: {
                     Label("Добавить строку", systemImage: "plus")
                 }
             } header: {
                 Text("Строки чека")
             } footer: {
-                Text("Цена — за единицу; по строкам строится история цен. Категорию можно поменять — приложение запомнит её для этого товара. Удалить строку: долгое нажатие на неё.")
+                Text("Цена — за единицу; по строкам строится история цен. Категорию можно поменять — приложение запомнит её для этого товара. «Базовый продукт» объединяет разные названия в одну позицию (разные яблоки → «Яблоки») для анализа количества. Удалить строку: долгое нажатие на неё.")
             }
             if lines.isEmpty {
                 Section("Или только сумма") {
@@ -276,6 +310,90 @@ struct PurchaseEditorView: View {
                 Button("Сохранить", action: save).disabled(total <= 0)
             }
         }
+        .onAppear { if convertToBase { fillBase() } }
+        .onChange(of: convertToBase) { _, isOn in
+            if isOn { fillBase() }
+        }
+        .alert("Базовый продукт", isPresented: Binding(get: { linkLineID != nil },
+                                                        set: { if !$0 { linkLineID = nil } })) {
+            TextField("Например, Яблоки", text: $newBaseName)
+            Button("Привязать") {
+                if let line = lines.first(where: { $0.id == linkLineID }) { setLink(newBaseName, for: line.name) }
+                linkLineID = nil
+            }
+            Button("Отмена", role: .cancel) { linkLineID = nil }
+        } message: {
+            Text("Все товары, привязанные к одному базовому продукту, в анализе количества считаются вместе.")
+        }
+    }
+
+    // MARK: Базовые продукты и единицы
+
+    /// Выбор базового продукта для строки: существующий, новый или без привязки.
+    private func baseProductMenu(for line: PurchaseLine) -> some View {
+        let current = BaseProductMemory.title(for: line.name, in: links)
+        return Menu {
+            ForEach(BaseProductMemory.titles(in: links), id: \.self) { title in
+                Button(title) { setLink(title, for: line.name) }
+            }
+            Button("Новый базовый продукт…") {
+                newBaseName = ""
+                linkLineID = line.id
+            }
+            if current != nil {
+                Button("Убрать привязку", role: .destructive) { setLink("", for: line.name) }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "link")
+                Text(current ?? "Базовый продукт")
+                    .lineLimit(1)
+            }
+            .font(.caption)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background((current == nil ? Color.secondary : Color.green).opacity(0.15), in: Capsule())
+        }
+        .disabled(line.name.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
+
+    private func setLink(_ title: String, for name: String) {
+        let key = CategoryMemory.normalized(name)
+        guard !key.isEmpty else { return }
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        links[key] = cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// Подставляет базовую единицу строкам, у которых её ещё нет.
+    private func fillBase() {
+        let memory = BaseUnitMemory.all()
+        for index in lines.indices where lines[index].baseUnit == nil || lines[index].basePerItem == nil {
+            let base = BaseUnitResolver.resolve(name: lines[index].name, isWeight: lines[index].isWeight, memory: memory)
+            lines[index].baseUnit = base.unit
+            lines[index].basePerItem = base.perItem
+        }
+    }
+
+    /// Количество всей строки в базовой единице; правка пересчитывает «сколько в одной единице».
+    private func baseQuantity(_ line: Binding<PurchaseLine>) -> Binding<Double> {
+        Binding(
+            get: { line.wrappedValue.quantity * (line.wrappedValue.basePerItem ?? 1) },
+            set: { value in
+                let quantity = line.wrappedValue.quantity
+                line.wrappedValue.basePerItem = quantity > 0 ? value / quantity : value
+                if line.wrappedValue.baseUnit == nil { line.wrappedValue.baseUnit = .pcs }
+            }
+        )
+    }
+
+    private func baseUnit(_ line: Binding<PurchaseLine>) -> Binding<BaseUnit> {
+        Binding(
+            get: { line.wrappedValue.baseUnit ?? .pcs },
+            set: { unit in
+                line.wrappedValue.baseUnit = unit
+                if line.wrappedValue.basePerItem == nil { line.wrappedValue.basePerItem = 1 }
+            }
+        )
     }
 
     private func save() {
@@ -286,7 +404,29 @@ struct PurchaseEditorView: View {
         }()
         target.date = date
         target.store = store.trimmingCharacters(in: .whitespaces)
-        let cleaned = lines.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty && $0.price > 0 }
+        var cleaned = lines.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty && $0.price > 0 }
+        if convertToBase {
+            // Запоминаем перевод, исправленный вручную, — следующие чеки с этим товаром пересчитаются так же.
+            let memory = BaseUnitMemory.all()
+            for index in cleaned.indices {
+                let auto = BaseUnitResolver.resolve(name: cleaned[index].name, isWeight: cleaned[index].isWeight, memory: memory)
+                if let unit = cleaned[index].baseUnit, let perItem = cleaned[index].basePerItem, perItem > 0 {
+                    let manual = BaseAmount(unit: unit, perItem: perItem)
+                    if manual.unit != auto.unit || abs(manual.perItem - auto.perItem) > 0.0005 {
+                        BaseUnitMemory.remember(manual, for: cleaned[index].name)
+                    }
+                } else {
+                    cleaned[index].baseUnit = auto.unit
+                    cleaned[index].basePerItem = auto.perItem
+                }
+            }
+        } else {
+            for index in cleaned.indices {
+                cleaned[index].baseUnit = nil
+                cleaned[index].basePerItem = nil
+            }
+        }
+        BaseProductMemory.save(links)
         // Запоминаем исправленные вручную категории — следующие чеки с этим товаром разложатся так же.
         let before = Dictionary((purchase?.lines ?? []).map { ($0.id, $0.category) }, uniquingKeysWith: { a, _ in a })
         for line in cleaned where before[line.id].map({ $0 != line.category }) ?? (line.category != .other) {

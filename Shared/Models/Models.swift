@@ -370,8 +370,139 @@ struct PurchaseLine: Codable, Hashable, Identifiable {
     var paid: Double?
     var ean: String?
     var isWeight: Bool?
+    /// Базовая единица количества (кг, л, шт.); nil — строка в базовую единицу не переведена.
+    var baseUnit: BaseUnit?
+    /// Сколько базовых единиц в одной единице строки: 0,25 для пачки 250 г, 1 для весового товара.
+    var basePerItem: Double?
 
     var total: Double { paid ?? quantity * price }
+
+    /// Количество в базовой единице, сохранённое в строке.
+    var baseQuantity: Double? {
+        guard baseUnit != nil, let basePerItem else { return nil }
+        return quantity * basePerItem
+    }
+
+    /// Количество в базовой единице: сохранённое в строке, а если его нет — рассчитанное по названию.
+    func resolvedBase(memory: [String: String] = BaseUnitMemory.all()) -> (unit: BaseUnit, amount: Double) {
+        if let baseUnit, let basePerItem { return (baseUnit, quantity * basePerItem) }
+        let auto = BaseUnitResolver.resolve(name: name, isWeight: isWeight, memory: memory)
+        return (auto.unit, quantity * auto.perItem)
+    }
+}
+
+// MARK: - Базовые единицы
+
+/// Базовая единица, в которой считается количество купленного товара.
+enum BaseUnit: String, Codable, CaseIterable, Identifiable {
+    case kg, l, pcs
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .kg: return "кг"
+        case .l: return "л"
+        case .pcs: return "шт."
+        }
+    }
+}
+
+/// Перевод одной единицы строки чека в базовую единицу.
+struct BaseAmount: Equatable {
+    var unit: BaseUnit
+    /// Сколько базовых единиц в одной единице строки.
+    var perItem: Double
+}
+
+/// Запоминает перевод в базовую единицу, который пользователь исправил вручную, —
+/// следующие чеки с этим товаром пересчитываются так же.
+enum BaseUnitMemory {
+    private static let key = "shopping.baseUnitMemory"
+
+    static func all() -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+    }
+
+    static func amount(for name: String, in memory: [String: String]) -> BaseAmount? {
+        guard let parts = memory[CategoryMemory.normalized(name)]?.split(separator: "|"), parts.count == 2,
+              let unit = BaseUnit(rawValue: String(parts[0])),
+              let perItem = Double(String(parts[1])), perItem > 0 else { return nil }
+        return BaseAmount(unit: unit, perItem: perItem)
+    }
+
+    static func remember(_ amount: BaseAmount, for name: String) {
+        var map = all()
+        map[CategoryMemory.normalized(name)] = "\(amount.unit.rawValue)|\(amount.perItem)"
+        UserDefaults.standard.set(map, forKey: key)
+    }
+}
+
+/// Привязка товаров с чеков к базовому продукту: разные яблоки → «Яблоки».
+/// Ключ — название товара с чека, значение — название базового продукта.
+enum BaseProductMemory {
+    private static let key = "shopping.baseProductMemory"
+
+    static func all() -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+    }
+
+    static func save(_ map: [String: String]) {
+        UserDefaults.standard.set(map, forKey: key)
+    }
+
+    /// Названия всех базовых продуктов по алфавиту.
+    static func titles(in map: [String: String]) -> [String] {
+        Set(map.values).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    static func title(for name: String, in map: [String: String]) -> String? {
+        map[CategoryMemory.normalized(name)]
+    }
+}
+
+/// Определяет базовую единицу и количество в ней для строки чека.
+enum BaseUnitResolver {
+    /// «250g», «1,5 l», «4x100g», «10szt» — размер упаковки в названии товара.
+    private static let sizePattern = try? NSRegularExpression(
+        pattern: #"(?<![\d.,])(?:(\d{1,3})\s*[x×*]\s*)?(\d+(?:[.,]\d+)?)\s*(kg|dag|gr|g|ml|cl|l|szt|кг|мл|гр|г|л|шт)(?!\p{L})"#)
+
+    /// Порядок: исправленное вручную → весовой товар (количество уже в кг) → размер упаковки из названия → штуки.
+    static func resolve(name: String, isWeight: Bool?, memory: [String: String] = BaseUnitMemory.all()) -> BaseAmount {
+        detect(name: name, isWeight: isWeight, memory: memory) ?? BaseAmount(unit: .pcs, perItem: 1)
+    }
+
+    /// То же, но nil, если о товаре ничего не известно (штуки по умолчанию не подставляются).
+    static func detect(name: String, isWeight: Bool?, memory: [String: String] = BaseUnitMemory.all()) -> BaseAmount? {
+        if let remembered = BaseUnitMemory.amount(for: name, in: memory) { return remembered }
+        if isWeight == true { return BaseAmount(unit: .kg, perItem: 1) }
+        return parse(name)
+    }
+
+    /// Размер упаковки из названия; если их несколько — берётся последний.
+    static func parse(_ name: String) -> BaseAmount? {
+        guard let sizePattern else { return nil }
+        let text = name.lowercased() as NSString
+        let range = NSRange(location: 0, length: text.length)
+        guard let match = sizePattern.matches(in: text as String, range: range).last else { return nil }
+        func group(_ index: Int) -> String? {
+            let found = match.range(at: index)
+            return found.location == NSNotFound ? nil : text.substring(with: found)
+        }
+        guard let numberText = group(2), let unitText = group(3),
+              let number = Double(numberText.replacingOccurrences(of: ",", with: ".")), number > 0
+        else { return nil }
+        let count = max(group(1).flatMap { Double($0) } ?? 1, 1)
+        let size = number * count
+        switch unitText {
+        case "kg", "кг": return BaseAmount(unit: .kg, perItem: size)
+        case "dag": return BaseAmount(unit: .kg, perItem: size / 100)
+        case "g", "gr", "г", "гр": return BaseAmount(unit: .kg, perItem: size / 1000)
+        case "l", "л": return BaseAmount(unit: .l, perItem: size)
+        case "cl": return BaseAmount(unit: .l, perItem: size / 100)
+        case "ml", "мл": return BaseAmount(unit: .l, perItem: size / 1000)
+        default: return BaseAmount(unit: .pcs, perItem: size)
+        }
+    }
 }
 
 /// Покупка (чек): магазин, дата, сумма и, по возможности, строки.
