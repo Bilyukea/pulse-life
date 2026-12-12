@@ -383,8 +383,12 @@ struct PurchaseLine: Codable, Hashable, Identifiable {
         return quantity * basePerItem
     }
 
-    /// Количество в базовой единице: сохранённое в строке, а если его нет — рассчитанное по названию.
+    /// Количество в базовой единице для анализа: сначала запомненное для товара (оно действует на все чеки),
+    /// затем сохранённое в строке, а если нет ни того ни другого — рассчитанное по названию.
     func resolvedBase(memory: [String: String] = BaseUnitMemory.all()) -> (unit: BaseUnit, amount: Double) {
+        if let remembered = BaseUnitMemory.amount(for: name, in: memory) {
+            return (remembered.unit, quantity * remembered.perItem)
+        }
         if let baseUnit, let basePerItem { return (baseUnit, quantity * basePerItem) }
         let auto = BaseUnitResolver.resolve(name: name, isWeight: isWeight, memory: memory)
         return (auto.unit, quantity * auto.perItem)
@@ -433,6 +437,13 @@ enum BaseUnitMemory {
     static func remember(_ amount: BaseAmount, for name: String) {
         var map = all()
         map[CategoryMemory.normalized(name)] = "\(amount.unit.rawValue)|\(amount.perItem)"
+        UserDefaults.standard.set(map, forKey: key)
+    }
+
+    /// Убирает запомненный перевод — товар снова пересчитывается автоматически.
+    static func forget(_ name: String) {
+        var map = all()
+        guard map.removeValue(forKey: CategoryMemory.normalized(name)) != nil else { return }
         UserDefaults.standard.set(map, forKey: key)
     }
 }

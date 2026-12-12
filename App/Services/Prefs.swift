@@ -57,6 +57,8 @@ enum Prefs {
     static let defaultStores = "Biedronka, Lidl, Auchan, Kaufland, Żabka, Рынок"
     /// Переводить количество в строках чеков в базовые единицы (кг, л, шт.).
     static let convertToBase = "shopping.convertToBase"
+    /// По умолчанию включено.
+    static var convertsToBase: Bool { UserDefaults.standard.object(forKey: convertToBase) as? Bool ?? true }
 
     private static var defaults: UserDefaults { .standard }
 

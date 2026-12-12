@@ -156,11 +156,11 @@ struct PurchaseEditorView: View {
     @State private var manualTotal: Double?
     @State private var lines: [PurchaseLine]
     /// Переводить количество в базовые единицы — общая настройка, действует и для следующих чеков.
-    @AppStorage(Prefs.convertToBase) private var convertToBase = false
+    @AppStorage(Prefs.convertToBase) private var convertToBase = true
     /// Привязки «товар с чека → базовый продукт»; записываются при сохранении чека.
     @State private var links = BaseProductMemory.all()
-    @State private var linkLineID: UUID?
-    @State private var newBaseName = ""
+    /// Строка, для которой открыт выбор базового продукта.
+    @State private var pickerLine: PurchaseLine?
 
     init(purchase: Purchase?, draft: PurchaseDraft?, onSaved: (() -> Void)?) {
         self.purchase = purchase
@@ -192,7 +192,7 @@ struct PurchaseEditorView: View {
                 }
                 Toggle("Переводить в базовые единицы", isOn: $convertToBase)
             } footer: {
-                Text("Количество каждой строки пересчитывается в кг, л или шт.: «Mleko 1L» × 2 → 2 л, весовой товар — в кг. Галочка действует и для следующих чеков, в том числе загружаемых с сервера. Если пересчёт неверный — поправьте количество или единицу в строке, приложение запомнит это для товара.")
+                Text("Количество каждой строки пересчитывается в кг, л или шт.: «Mleko 1L» × 2 → 2 л, весовой товар — в кг. Включено по умолчанию и действует для всех чеков, в том числе загружаемых с сервера. Отдельный товар можно оставить в штуках переключателем «Не переводить» в строке; исправленные количество и единица тоже запоминаются для товара.")
             }
             Section {
                 ForEach($lines) { $line in
@@ -260,6 +260,12 @@ struct PurchaseEditorView: View {
                             }
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            if hasPackSize(line) {
+                                Toggle("Не переводить, считать в штуках", isOn: keepsReceiptUnits($line))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .controlSize(.mini)
+                            }
                         }
                     }
                     .contextMenu {
@@ -278,7 +284,7 @@ struct PurchaseEditorView: View {
             } header: {
                 Text("Строки чека")
             } footer: {
-                Text("Цена — за единицу; по строкам строится история цен. Категорию можно поменять — приложение запомнит её для этого товара. «Базовый продукт» объединяет разные названия в одну позицию (разные яблоки → «Яблоки») для анализа количества. Удалить строку: долгое нажатие на неё.")
+                Text("Цена — за единицу; по строкам строится история цен. Категорию можно поменять — приложение запомнит её для этого товара. «Базовый продукт» объединяет разные названия в одну позицию (разные яблоки → «Яблоко») для анализа количества; он выбирается из справочника продуктов дневника питания. Удалить строку: долгое нажатие на неё.")
             }
             if lines.isEmpty {
                 Section("Или только сумма") {
@@ -314,35 +320,24 @@ struct PurchaseEditorView: View {
         .onChange(of: convertToBase) { _, isOn in
             if isOn { fillBase() }
         }
-        .alert("Базовый продукт", isPresented: Binding(get: { linkLineID != nil },
-                                                        set: { if !$0 { linkLineID = nil } })) {
-            TextField("Например, Яблоки", text: $newBaseName)
-            Button("Привязать") {
-                if let line = lines.first(where: { $0.id == linkLineID }) { setLink(newBaseName, for: line.name) }
-                linkLineID = nil
+        .sheet(item: $pickerLine) { line in
+            NavigationStack {
+                BaseProductPicker(lineName: line.name,
+                                  current: BaseProductMemory.title(for: line.name, in: links),
+                                  known: BaseProductMemory.titles(in: links)) { title in
+                    setLink(title ?? "", for: line.name)
+                }
             }
-            Button("Отмена", role: .cancel) { linkLineID = nil }
-        } message: {
-            Text("Все товары, привязанные к одному базовому продукту, в анализе количества считаются вместе.")
         }
     }
 
     // MARK: Базовые продукты и единицы
 
-    /// Выбор базового продукта для строки: существующий, новый или без привязки.
+    /// Кнопка привязки строки к базовому продукту; открывает выбор из справочника.
     private func baseProductMenu(for line: PurchaseLine) -> some View {
         let current = BaseProductMemory.title(for: line.name, in: links)
-        return Menu {
-            ForEach(BaseProductMemory.titles(in: links), id: \.self) { title in
-                Button(title) { setLink(title, for: line.name) }
-            }
-            Button("Новый базовый продукт…") {
-                newBaseName = ""
-                linkLineID = line.id
-            }
-            if current != nil {
-                Button("Убрать привязку", role: .destructive) { setLink("", for: line.name) }
-            }
+        return Button {
+            pickerLine = line
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "link")
@@ -354,6 +349,7 @@ struct PurchaseEditorView: View {
             .padding(.vertical, 4)
             .background((current == nil ? Color.secondary : Color.green).opacity(0.15), in: Capsule())
         }
+        .buttonStyle(.borderless)
         .disabled(line.name.trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
@@ -386,6 +382,25 @@ struct PurchaseEditorView: View {
         )
     }
 
+    /// В названии есть размер упаковки («60g»), то есть строку можно и не переводить.
+    private func hasPackSize(_ line: PurchaseLine) -> Bool {
+        line.isWeight != true && BaseUnitResolver.parse(line.name) != nil
+    }
+
+    /// «Не переводить»: количество остаётся как в чеке, в штуках. Выключение возвращает автоматический пересчёт.
+    private func keepsReceiptUnits(_ line: Binding<PurchaseLine>) -> Binding<Bool> {
+        Binding(
+            get: { line.wrappedValue.baseUnit == .pcs && line.wrappedValue.basePerItem == 1 },
+            set: { keep in
+                let amount = keep
+                    ? BaseAmount(unit: .pcs, perItem: 1)
+                    : BaseUnitResolver.resolve(name: line.wrappedValue.name, isWeight: line.wrappedValue.isWeight, memory: [:])
+                line.wrappedValue.baseUnit = amount.unit
+                line.wrappedValue.basePerItem = amount.perItem
+            }
+        )
+    }
+
     private func baseUnit(_ line: Binding<PurchaseLine>) -> Binding<BaseUnit> {
         Binding(
             get: { line.wrappedValue.baseUnit ?? .pcs },
@@ -409,13 +424,17 @@ struct PurchaseEditorView: View {
             // Запоминаем перевод, исправленный вручную, — следующие чеки с этим товаром пересчитаются так же.
             let memory = BaseUnitMemory.all()
             for index in cleaned.indices {
-                let auto = BaseUnitResolver.resolve(name: cleaned[index].name, isWeight: cleaned[index].isWeight, memory: memory)
+                let name = cleaned[index].name
                 if let unit = cleaned[index].baseUnit, let perItem = cleaned[index].basePerItem, perItem > 0 {
-                    let manual = BaseAmount(unit: unit, perItem: perItem)
-                    if manual.unit != auto.unit || abs(manual.perItem - auto.perItem) > 0.0005 {
-                        BaseUnitMemory.remember(manual, for: cleaned[index].name)
+                    // Сравниваем с автоматическим пересчётом (без памяти): отличается — запоминаем, совпал — забываем.
+                    let auto = BaseUnitResolver.resolve(name: name, isWeight: cleaned[index].isWeight, memory: [:])
+                    if unit != auto.unit || abs(perItem - auto.perItem) > 0.0005 {
+                        BaseUnitMemory.remember(BaseAmount(unit: unit, perItem: perItem), for: name)
+                    } else {
+                        BaseUnitMemory.forget(name)
                     }
                 } else {
+                    let auto = BaseUnitResolver.resolve(name: name, isWeight: cleaned[index].isWeight, memory: memory)
                     cleaned[index].baseUnit = auto.unit
                     cleaned[index].basePerItem = auto.perItem
                 }

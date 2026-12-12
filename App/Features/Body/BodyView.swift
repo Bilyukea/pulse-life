@@ -26,10 +26,22 @@ struct BodyView: View {
                 Button(scale.isScanning ? "Остановить" : "Взвеситься") {
                     scale.isScanning ? scale.stop() : scale.start()
                 }
+                Button {
+                    scale.requestHistory()
+                } label: {
+                    HStack {
+                        Label("Прочитать память весов", systemImage: "clock.arrow.circlepath")
+                        if scale.isReadingHistory { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(scale.isReadingHistory)
+                if let history = scale.historyStatus {
+                    Text(history).font(.footnote).foregroundStyle(.secondary)
+                }
             } header: {
                 Text("Весы Mi Body Composition Scale 2")
             } footer: {
-                Text("Нажмите «Взвеситься» и встаньте на весы босиком. Телефон должен быть рядом и разблокирован. Состав тела — оценка по импедансу, росту и полу из настроек; цифры могут отличаться от Zepp Life. Если Zepp Life тоже пишет вес в «Здоровье», отключите там запись, чтобы не было дублей.")
+                Text("Нажмите «Взвеситься» и встаньте на весы босиком. Телефон должен быть рядом и разблокирован. После каждого взвешивания приложение само забирает из памяти весов измерения, сделанные без телефона; то же делает кнопка «Прочитать память весов». Состав тела — оценка по импедансу, росту и полу из настроек; цифры могут отличаться от Zepp Life. Если Zepp Life тоже пишет вес в «Здоровье», отключите там запись, чтобы не было дублей.")
             }
 
             if let last = readings.first {

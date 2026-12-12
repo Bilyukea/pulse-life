@@ -225,7 +225,7 @@ final class ReceiptsService: ObservableObject {
         purchase.branch = Self.branch(from: dto.store, chain: dto.chain)
         purchase.date = Self.parseDate(dto.date) ?? purchase.date
         purchase.discount = dto.discount ?? 0
-        let convert = Prefs.bool(Prefs.convertToBase)
+        let convert = Prefs.convertsToBase
         let unitMemory = BaseUnitMemory.all()
         purchase.lines = dto.items.map { item in
             var line = PurchaseLine(name: item.name,
