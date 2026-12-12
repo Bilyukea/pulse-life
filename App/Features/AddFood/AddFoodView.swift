@@ -41,6 +41,8 @@ struct AddFoodView: View {
 
     private var favorites: [Product] { products.filter(\.isFavorite) }
 
+    private var dishes: [Product] { products.filter { $0.sourceRaw == ProductSource.dish.rawValue } }
+
     private var recent: [Product] {
         products
             .compactMap { product -> (Product, Date)? in
@@ -82,6 +84,7 @@ struct AddFoodView: View {
                 }
                 if trimmed.isEmpty {
                     group("Избранное", favorites)
+                    group("Блюда", dishes)
                     group("Недавние", recent)
                     group("Частые", frequent)
                     group("Все продукты", products)

@@ -63,6 +63,10 @@ private struct DayContent: View {
     @State private var addMeal: MealType?
     @State private var editing: FoodEntry?
     @State private var waterEditor: WaterEditorTarget?
+    @State private var composeTarget: ComposeTarget?
+    @State private var portionTarget: PortionTarget?
+    @State private var pendingPortion: PortionTarget?
+    @State private var showCooking = false
 
     init(day: Date) {
         self.day = day
@@ -95,12 +99,30 @@ private struct DayContent: View {
                     entries: food.filter { $0.mealRaw == meal.rawValue },
                     onAdd: { addMeal = meal },
                     onRepeat: { repeatYesterday(meal: meal) },
+                    onCompose: { composeTarget = ComposeTarget(meal: meal, rows: food.compactMap { EntrySnapshot($0) }) },
                     onEdit: { editing = $0 },
                     onDelete: delete)
             }
 
             Section {
                 Button("Повторить весь вчерашний день") { repeatYesterday(meal: nil) }
+            }
+
+            Section {
+                NavigationLink {
+                    DishesView(day: day)
+                } label: {
+                    Label("Мои блюда", systemImage: "fork.knife")
+                }
+                Button {
+                    showCooking = true
+                } label: {
+                    Label(CookingSession.hasSaved ? "Продолжить готовку" : "Готовить блюдо", systemImage: "frying.pan")
+                }
+            } header: {
+                Text("Блюда")
+            } footer: {
+                Text("Блюдо собирается из нескольких продуктов; в дневник добавляется съеденная часть. Собрать блюдо из уже записанных продуктов — меню «…» у приёма пищи.")
             }
 
             waterSection
@@ -116,6 +138,33 @@ private struct DayContent: View {
                 saveWater(ml: ml, date: date, replacing: target.entry)
             }
             .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $composeTarget, onDismiss: presentPendingPortion) { target in
+            DishComposerView(rows: target.rows,
+                             preselected: Set(target.rows.filter { $0.mealRaw == target.meal.rawValue }.map(\.id))) { product in
+                if let product {
+                    pendingPortion = PortionTarget(product: product, meal: target.meal)
+                }
+                composeTarget = nil
+            }
+        }
+        .fullScreenCover(isPresented: $showCooking, onDismiss: presentPendingPortion) {
+            CookingModeView { product in
+                if let product {
+                    pendingPortion = PortionTarget(product: product, meal: MealType.suggested())
+                }
+                showCooking = false
+            }
+        }
+        .sheet(item: $portionTarget) { target in
+            NavigationStack {
+                AmountView(product: target.product, day: day, meal: target.meal) { portionTarget = nil }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Не сейчас") { portionTarget = nil }
+                        }
+                    }
+            }
         }
         .sheet(item: $addMeal) { meal in
             AddFoodView(day: day, meal: meal)
@@ -211,6 +260,14 @@ private struct DayContent: View {
         saveAndRefresh()
     }
 
+    /// После сохранения блюда предлагает указать съеденную часть.
+    private func presentPendingPortion() {
+        if let pending = pendingPortion {
+            pendingPortion = nil
+            portionTarget = pending
+        }
+    }
+
     private func delete(_ entry: FoodEntry) {
         HealthKitService.shared.delete(uid: entry.uid)
         DrinkWater.remove(sourceUID: entry.uid, in: context)
@@ -286,6 +343,7 @@ private struct MealSection: View {
     let entries: [FoodEntry]
     let onAdd: () -> Void
     let onRepeat: () -> Void
+    let onCompose: () -> Void
     let onEdit: (FoodEntry) -> Void
     let onDelete: (FoodEntry) -> Void
 
@@ -310,6 +368,8 @@ private struct MealSection: View {
                 if kcal > 0 { Text("\(Int(kcal.rounded())) ккал") }
                 Menu {
                     Button("Повторить вчерашний", action: onRepeat)
+                    Button("Собрать блюдо из записей", action: onCompose)
+                        .disabled(entries.isEmpty)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -435,4 +495,18 @@ struct WaterEntrySheet: View {
             }
         }
     }
+}
+
+/// Сбор блюда из записей дня: приём пищи, откуда открыли, и снимок записей.
+struct ComposeTarget: Identifiable {
+    let id = UUID()
+    let meal: MealType
+    let rows: [EntrySnapshot]
+}
+
+/// Блюдо, для которого нужно указать съеденную часть.
+struct PortionTarget: Identifiable {
+    let id = UUID()
+    let product: Product
+    let meal: MealType
 }

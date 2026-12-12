@@ -6,6 +6,8 @@ import SwiftData
 
 enum ProductSource: String, CaseIterable {
     case openFoodFacts, usda, label, manual
+    /// Продукт, представляющий блюдо (КБЖУ на 100 г готового блюда).
+    case dish
 }
 
 enum MealType: String, CaseIterable, Identifiable {
@@ -64,6 +66,9 @@ final class Product {
     var createdAt: Date = Date()
     @Relationship(deleteRule: .nullify, inverse: \FoodEntry.product)
     var entries: [FoodEntry]? = []
+    /// Блюдо, для которого создан этот продукт (если продукт — блюдо).
+    @Relationship(deleteRule: .nullify, inverse: \Dish.product)
+    var dishes: [Dish]? = []
 
     init(name: String, brand: String = "", barcode: String = "",
          kcal: Double = 0, protein: Double = 0, fat: Double = 0, carbs: Double = 0,

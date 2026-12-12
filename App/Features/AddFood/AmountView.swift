@@ -84,6 +84,7 @@ struct AmountView: View {
                 DatePicker("Время", selection: $date)
             }
             if let product {
+                dishSection(product)
                 waterSection(product)
             }
             Section("Итого") {
@@ -98,6 +99,28 @@ struct AmountView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Сохранить", action: save).disabled(grams <= 0)
+            }
+        }
+    }
+
+    /// Быстрый выбор части блюда: всё, половина, треть, четверть.
+    @ViewBuilder
+    private func dishSection(_ product: Product) -> some View {
+        if let dish = (product.dishes ?? []).first, dish.weight > 0 {
+            Section {
+                HStack {
+                    ForEach(DishFraction.all) { fraction in
+                        Button(fraction.title) {
+                            unit = .grams
+                            amountText = String(Int((dish.weight * fraction.share).rounded()))
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            } header: {
+                Text("Часть блюда")
+            } footer: {
+                Text("Всё блюдо — \(Int(dish.weight.rounded())) г, \(Int(dish.kcal.rounded())) ккал. Можно выбрать часть или ввести точный вес в граммах.")
             }
         }
     }
@@ -143,4 +166,18 @@ struct AmountView: View {
         SnapshotService.refresh()
         onDone()
     }
+}
+
+/// Доля блюда для быстрого выбора порции.
+struct DishFraction: Identifiable {
+    let title: String
+    let share: Double
+    var id: String { title }
+
+    static let all = [
+        DishFraction(title: "Всё", share: 1),
+        DishFraction(title: "1/2", share: 0.5),
+        DishFraction(title: "1/3", share: 1.0 / 3.0),
+        DishFraction(title: "1/4", share: 0.25),
+    ]
 }

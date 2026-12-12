@@ -9,7 +9,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.4.3"
+    MARKETING_VERSION: "0.5.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: 58LW6TK43C
@@ -38,6 +38,8 @@ targets:
         NSHealthUpdateUsageDescription: Приложение записывает в Здоровье еду, воду, кофеин, тренировки и взвешивания с весов.
         NSCameraUsageDescription: Камера нужна для сканирования штрихкодов, этикеток и чеков.
         NSBluetoothAlwaysUsageDescription: Bluetooth нужен, чтобы получать вес и состав тела с весов Xiaomi напрямую.
+        NSMicrophoneUsageDescription: Микрофон нужен, чтобы надиктовать описание приготовления блюда.
+        NSSpeechRecognitionUsageDescription: Распознавание речи превращает надиктованное описание приготовления в текст.
     entitlements:
       path: Config/iOS.entitlements
       properties:

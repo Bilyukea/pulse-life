@@ -21,6 +21,7 @@ struct Store {
         Product.self, FoodEntry.self, WaterEntry.self, CaffeineEntry.self, DailyGoal.self,
         ProgramRecord.self, WorkoutLog.self,
         BodyMeasurement.self, ScaleReading.self, Purchase.self, ShoppingItem.self,
+        Dish.self,
     ])
 
     /// - Parameters:
