@@ -440,7 +440,7 @@ struct ChainStats {
         // Категории
         var cat: [String: [String: Double]] = [:]
         for r in receipts {
-            for line in r.lines { cat[line.category.rawValue, default: [:]][r.chain, default: 0] += line.total }
+            for line in r.lines { cat[line.category.title, default: [:]][r.chain, default: 0] += line.total }
         }
         let totals = cat.mapValues { $0.values.reduce(0, +) }.sorted { $0.value > $1.value }
         categoryTotals = totals.map { CategoryTotal(category: $0.key, amount: $0.value) }

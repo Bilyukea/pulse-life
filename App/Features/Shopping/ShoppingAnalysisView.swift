@@ -124,7 +124,7 @@ struct ShoppingAnalysisView: View {
             if purchase.lines.isEmpty {
                 totals["Без разбивки", default: 0] += purchase.total
             } else {
-                for line in purchase.lines { totals[line.category.rawValue, default: 0] += line.total }
+                for line in purchase.lines { totals[line.category.title, default: 0] += line.total }
             }
         }
         let points = totals.map { AmountPoint(label: $0.key, date: Date(), amount: $0.value) }

@@ -338,6 +338,29 @@ private let polishFold: [Character: Character] = [
 
 /// Запоминает категории, которые пользователь исправил вручную, — чтобы следующий чек с тем же товаром
 /// разложился правильно.
+extension FoodCategory {
+    /// Название категории для экрана: своё, если категорию переименовали, иначе встроенное.
+    var title: String { CategoryNames.title(for: self) }
+}
+
+/// Свои названия категорий. Состав категорий фиксированный, меняются только названия.
+enum CategoryNames {
+    private static let key = "shopping.categoryNames"
+
+    static func title(for category: FoodCategory) -> String {
+        let map = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        return map[category.rawValue] ?? category.rawValue
+    }
+
+    /// Пустое название возвращает встроенное.
+    static func rename(_ category: FoodCategory, to title: String) {
+        var map = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        map[category.rawValue] = cleaned.isEmpty || cleaned == category.rawValue ? nil : cleaned
+        UserDefaults.standard.set(map, forKey: key)
+    }
+}
+
 enum CategoryMemory {
     private static let key = "shopping.categoryMemory"
 
@@ -480,7 +503,80 @@ enum BaseProductMemory {
         let cleaned = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         map[key] = cleaned.isEmpty ? nil : cleaned
         save(map)
+        // Товар перенимает категорию продукта, если она задана в справочнике.
+        if !cleaned.isEmpty, let category = BaseProductCategories.explicit(for: cleaned) {
+            CategoryMemory.remember(category, for: key)
+        }
         return map
+    }
+
+    /// Товары (нормализованные названия с чеков), привязанные к продукту.
+    static func items(of title: String, in map: [String: String]) -> [String] {
+        let wanted = title.lowercased()
+        return map.filter { $0.value.lowercased() == wanted }.keys.sorted()
+    }
+
+    /// Переименовывает продукт во всех привязках. Возвращает обновлённую карту.
+    @discardableResult
+    static func rename(_ old: String, to new: String) -> [String: String] {
+        var map = all()
+        let cleaned = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return map }
+        for key in items(of: old, in: map) { map[key] = cleaned }
+        save(map)
+        return map
+    }
+
+    /// Удаляет продукт: все его товары становятся непривязанными. Возвращает обновлённую карту.
+    @discardableResult
+    static func removeProduct(_ title: String) -> [String: String] {
+        var map = all()
+        for key in items(of: title, in: map) { map[key] = nil }
+        save(map)
+        return map
+    }
+}
+
+/// Категории базовых продуктов, заданные в справочнике продуктов.
+enum BaseProductCategories {
+    private static let key = "shopping.baseProductCategories"
+
+    private static func all() -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+    }
+
+    /// Категория, явно заданная для продукта.
+    static func explicit(for title: String) -> FoodCategory? {
+        all()[title.lowercased()].flatMap(FoodCategory.init(rawValue:))
+    }
+
+    /// Категория продукта: заданная в справочнике, иначе самая частая среди его товаров, иначе по названию.
+    static func category(for title: String, links: [String: String]) -> FoodCategory {
+        if let explicit = explicit(for: title) { return explicit }
+        var counts: [FoodCategory: Int] = [:]
+        for item in BaseProductMemory.items(of: title, in: links) {
+            let category = FoodCategory.guess(item)
+            if category != .other { counts[category, default: 0] += 1 }
+        }
+        var best: FoodCategory?
+        var bestCount = 0
+        for category in FoodCategory.allCases where (counts[category] ?? 0) > bestCount {
+            best = category
+            bestCount = counts[category] ?? 0
+        }
+        return best ?? FoodCategory.guess(title)
+    }
+
+    static func set(_ category: FoodCategory?, for title: String) {
+        var map = all()
+        map[title.lowercased()] = category?.rawValue
+        UserDefaults.standard.set(map, forKey: key)
+    }
+
+    static func rename(_ old: String, to new: String) {
+        guard let category = explicit(for: old) else { return }
+        set(nil, for: old)
+        set(category, for: new)
     }
 }
 

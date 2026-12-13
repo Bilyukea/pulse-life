@@ -51,7 +51,7 @@ struct ShoppingListView: View {
             for category in FoodCategory.allCases {
                 let group = items.filter { $0.category == category }
                 if !group.isEmpty {
-                    result.append(ItemGroup(title: category.rawValue, items: group))
+                    result.append(ItemGroup(title: category.title, items: group))
                 }
             }
         }
@@ -225,7 +225,7 @@ struct ShoppingListView: View {
     private func subtitle(_ item: ShoppingItem) -> String {
         var parts: [String] = []
         if groupByStore {
-            parts.append(item.category.rawValue)
+            parts.append(item.category.title)
         } else if !item.store.isEmpty {
             parts.append(item.store)
         }

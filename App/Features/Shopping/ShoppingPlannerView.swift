@@ -530,7 +530,7 @@ struct ShoppingPlannerView: View {
                 withAnimation { categoriesExpanded.toggle() }
             } label: {
                 HStack {
-                    Text(current.map { "\($0.category.rawValue) \(progress($0))" } ?? "Категории")
+                    Text(current.map { "\($0.category.title) \(progress($0))" } ?? "Категории")
                         .font(.subheadline.bold())
                     Spacer()
                     Image(systemName: categoriesExpanded ? "chevron.up" : "chevron.down")
@@ -550,7 +550,7 @@ struct ShoppingPlannerView: View {
                                 withAnimation { categoriesExpanded = false }
                             } label: {
                                 HStack {
-                                    Text(group.category.rawValue)
+                                    Text(group.category.title)
                                     Spacer()
                                     Text(progress(group)).foregroundStyle(.secondary).monospacedDigit()
                                     Image(systemName: "checkmark")
@@ -579,7 +579,7 @@ struct ShoppingPlannerView: View {
                     Button {
                         selected = group.category
                     } label: {
-                        Text("\(group.category.rawValue) \(progress(group))")
+                        Text("\(group.category.title) \(progress(group))")
                             .font(.subheadline)
                     }
                     .buttonStyle(.bordered)
@@ -633,11 +633,11 @@ struct ShoppingPlannerView: View {
                 Text("Категория разобрана.")
                     .foregroundStyle(.secondary)
                 if let next = nextCategory(after: group.category) {
-                    Button("Дальше: \(next.rawValue)") { selected = next }
+                    Button("Дальше: \(next.title)") { selected = next }
                 }
             }
         } header: {
-            Text("\(group.category.rawValue): \(group.candidates.count) поз. за год")
+            Text("\(group.category.title): \(group.candidates.count) поз. за год")
         } footer: {
             Text("Нажатие на позицию — её покупки за три месяца с ценами; значок связи справа привязывает товар к базовому продукту, и привязка сразу действует во всех чеках. Что показывать в строках — в меню справа вверху. Смахните вправо — нужно, влево — не нужно. «Не предлагать» убирает позицию из подсказок насовсем. «В неделю» — среднее потребление за период чеков, оно же предлагается как количество. Товары, привязанные к базовому продукту, считаются вместе.")
         }
@@ -781,10 +781,12 @@ private struct CandidateRow: View {
             }
             if !candidate.isBaseProduct {
                 Button(action: onLink) {
-                    Image(systemName: "link").font(.caption)
+                    Image(systemName: "link.badge.plus")
+                        .font(.body)
+                        .padding(6)
+                        .background(Color.accentColor.opacity(0.15), in: Circle())
                 }
                 .buttonStyle(.borderless)
-                .tint(Color.secondary)
             }
         }
     }
@@ -811,6 +813,23 @@ private struct PlanHistoryView: View {
 
     var body: some View {
         List {
+            if !candidate.isBaseProduct {
+                Section {
+                    Button {
+                        linkTarget = LinkTarget(name: candidate.name)
+                    } label: {
+                        HStack {
+                            Label("Базовый продукт", systemImage: "link")
+                            Spacer()
+                            Text(BaseProductMemory.title(for: candidate.name, in: links) ?? "указать")
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                    }
+                } footer: {
+                    Text("Привязка объединит этот товар с другими товарами того же продукта и сразу применится во всех чеках.")
+                }
+            }
             if !variants.isEmpty {
                 Section {
                     ForEach(variants) { variant in

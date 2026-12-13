@@ -6,6 +6,7 @@ struct ShoppingView: View {
         case list = "Список"
         case purchases = "Покупки"
         case analysis = "Анализ"
+        case products = "Продукты"
         var id: String { rawValue }
     }
 
@@ -25,6 +26,7 @@ struct ShoppingView: View {
                 case .list: ShoppingListView()
                 case .purchases: PurchaseListView()
                 case .analysis: ShoppingAnalysisView()
+                case .products: ProductDirectoryView()
                 }
             }
             .navigationTitle("Покупки")
@@ -208,12 +210,12 @@ struct PurchaseEditorView: View {
                         HStack(spacing: 6) {
                             Menu {
                                 Picker("Категория", selection: $line.category) {
-                                    ForEach(FoodCategory.allCases) { Text($0.rawValue).tag($0) }
+                                    ForEach(FoodCategory.allCases) { Text($0.title).tag($0) }
                                 }
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: "tag")
-                                    Text(line.category.rawValue)
+                                    Text(line.category.title)
                                     Image(systemName: "chevron.up.chevron.down").font(.caption2)
                                 }
                                 .font(.caption)

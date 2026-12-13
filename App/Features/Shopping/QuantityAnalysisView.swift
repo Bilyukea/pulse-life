@@ -150,7 +150,7 @@ struct QuantityStats {
                 item.variants.insert(key)
                 if seen.insert(id).inserted { item.receipts += 1 }
                 items[id] = item
-                categories[line.category.rawValue, default: 0] += base.amount
+                categories[line.category.title, default: 0] += base.amount
             }
         }
 
