@@ -20,6 +20,9 @@ struct ShoppingListView: View {
     @State private var newStore = ""
     @State private var receiptDraft: PurchaseDraft?
     @State private var showPlanner = false
+    /// Привязки «товар → базовый продукт» и товар, для которого открыт выбор.
+    @State private var links = BaseProductMemory.all()
+    @State private var linkTarget: LinkTarget?
 
     private struct ItemGroup: Identifiable {
         let title: String
@@ -99,7 +102,7 @@ struct ShoppingListView: View {
                 }
             } footer: {
                 if items.isEmpty {
-                    Text("«Составить по истории чеков» предложит то, что вы чаще всего покупали за полгода. Можно и голосом: «Добавь молоко в список покупок в Pulse Life».")
+                    Text("«Составить по истории чеков» предложит всё, что вы покупали за год, начиная с самого частого. Можно и голосом: «Добавь молоко в список покупок в Pulse Life».")
                 } else if remainingCost > 0 {
                     Text("Осталось купить: \(remaining.count) поз., примерно \(money(remainingCost)). Нажатие на строку — плюс одна штука, кружок слева — куплено.")
                 } else {
@@ -142,8 +145,11 @@ struct ShoppingListView: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: $showPlanner) {
+        .fullScreenCover(isPresented: $showPlanner, onDismiss: { links = BaseProductMemory.all() }) {
             ShoppingPlannerView { showPlanner = false }
+        }
+        .sheet(item: $linkTarget) { target in
+            BaseProductLinkSheet(target: target) { links = $0 }
         }
     }
 
@@ -168,6 +174,19 @@ struct ShoppingListView: View {
                 let details = subtitle(item)
                 if !details.isEmpty {
                     Text(details).font(.caption).foregroundStyle(.secondary)
+                }
+                if !item.isBought {
+                    let base = BaseProductMemory.title(for: item.name, in: links)
+                    if base == nil, isBaseProduct(item.name) {
+                        TagLabel(text: "продукт", color: .green)
+                    } else {
+                        HStack(spacing: 6) {
+                            BaseProductChip(title: base) {
+                                linkTarget = LinkTarget(name: item.name)
+                            }
+                            if base != nil { TagLabel(text: "конкретный товар", color: .orange) }
+                        }
+                    }
                 }
             }
             Spacer()
@@ -194,6 +213,12 @@ struct ShoppingListView: View {
                 try? context.save()
             }
         }
+    }
+
+    /// Позиция — сам базовый продукт (к нему привязаны товары с чеков), а не конкретный товар.
+    private func isBaseProduct(_ name: String) -> Bool {
+        let wanted = name.trimmingCharacters(in: .whitespaces).lowercased()
+        return links.values.contains { $0.lowercased() == wanted }
     }
 
     /// Вторая строка: где брать (или категория, если список сгруппирован по магазинам), цена, заметка.

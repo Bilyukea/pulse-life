@@ -35,6 +35,8 @@ struct SettingsView: View {
     // Покупки
     @AppStorage(Prefs.monthlyBudget) private var budget = Prefs.defaultBudget
     @AppStorage(Prefs.stores) private var stores = Prefs.defaultStores
+    @AppStorage(Prefs.plannerCategoryMenu) private var plannerCategoryMenu = false
+    @AppStorage(Prefs.plannerPickVariant) private var plannerPickVariant = false
 
     @State private var exportFiles: [URL] = []
 
@@ -168,10 +170,15 @@ struct SettingsView: View {
                     } label: {
                         Label("Чеки Biedronka и Lidl", systemImage: "doc.text.magnifyingglass")
                     }
+                    Picker("Категории в «Что купить»", selection: $plannerCategoryMenu) {
+                        Text("Лента сверху").tag(false)
+                        Text("Выпадающий список").tag(true)
+                    }
+                    Toggle("Выбор конкретного товара вместо продукта", isOn: $plannerPickVariant)
                 } header: {
                     Text("Покупки")
                 } footer: {
-                    Text("Магазины появятся в списке покупок и в чеках. Чеки Biedronka и Lidl приходят автоматически с сервера Pulse Receipts.")
+                    Text("Магазины появятся в списке покупок и в чеках. Чеки Biedronka и Lidl приходят автоматически с сервера Pulse Receipts. «Выбор конкретного товара»: в «Что купить» по нажатию на продукт можно взять один из входящих в него товаров.")
                 }
 
                 Section {

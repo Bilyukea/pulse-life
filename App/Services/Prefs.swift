@@ -57,6 +57,16 @@ enum Prefs {
     static let defaultStores = "Biedronka, Lidl, Auchan, Kaufland, Żabka, Рынок"
     /// Переводить количество в строках чеков в базовые единицы (кг, л, шт.).
     static let convertToBase = "shopping.convertToBase"
+    /// «Что купить»: категории выпадающим списком (иначе — лентой сверху).
+    static let plannerCategoryMenu = "planner.categoryMenu"
+    /// «Что купить»: по нажатию на продукт можно взять конкретный товар.
+    static let plannerPickVariant = "planner.pickVariant"
+    /// «Что купить»: какие сведения показывать в строке позиции.
+    static let plannerShowFrequency = "planner.show.frequency"
+    static let plannerShowLast = "planner.show.last"
+    static let plannerShowStore = "planner.show.store"
+    static let plannerShowPrice = "planner.show.price"
+    static let plannerShowWeekly = "planner.show.weekly"
     /// По умолчанию включено.
     static var convertsToBase: Bool { UserDefaults.standard.object(forKey: convertToBase) as? Bool ?? true }
 

@@ -111,6 +111,67 @@ struct BaseProductPicker: View {
     }
 }
 
+/// Товар, для которого открыт выбор базового продукта.
+struct LinkTarget: Identifiable {
+    let name: String
+    var id: String { name }
+}
+
+/// Кнопка-метка «Базовый продукт» в строке списка: показывает текущую привязку и открывает выбор.
+struct BaseProductChip: View {
+    /// Текущий базовый продукт; nil — товар не привязан.
+    let title: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "link")
+                Text(title ?? "Базовый продукт").lineLimit(1)
+            }
+            .font(.caption)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background((title == nil ? Color.secondary : Color.green).opacity(0.15), in: Capsule())
+        }
+        .buttonStyle(.borderless)
+    }
+}
+
+/// Маленькая цветная пометка в строке списка: «пора», «конкретный товар», «продукт».
+struct TagLabel: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.bold())
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.2), in: Capsule())
+            .foregroundStyle(color)
+            .lineLimit(1)
+    }
+}
+
+/// Лист выбора базового продукта для товара; выбор сразу сохраняется и действует на все чеки.
+struct BaseProductLinkSheet: View {
+    let target: LinkTarget
+    /// Вызывается с обновлённой картой привязок.
+    let onChange: ([String: String]) -> Void
+
+    var body: some View {
+        let links = BaseProductMemory.all()
+        NavigationStack {
+            BaseProductPicker(lineName: target.name,
+                              current: BaseProductMemory.title(for: target.name, in: links),
+                              known: BaseProductMemory.titles(in: links)) { title in
+                onChange(BaseProductMemory.setLink(title, for: target.name))
+            }
+        }
+    }
+}
+
 /// Подсказки справочника по кассовому названию: польские корни → запрос к справочнику КБЖУ.
 enum ReceiptNameHints {
     private static let fold: [Character: Character] = [

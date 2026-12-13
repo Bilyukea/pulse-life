@@ -469,6 +469,19 @@ enum BaseProductMemory {
     static func title(for name: String, in map: [String: String]) -> String? {
         map[CategoryMemory.normalized(name)]
     }
+
+    /// Привязывает товар к базовому продукту (nil или пустая строка — убрать привязку) и сразу сохраняет.
+    /// Привязка идёт по названию, поэтому действует на все чеки с этим товаром. Возвращает обновлённую карту.
+    @discardableResult
+    static func setLink(_ title: String?, for name: String) -> [String: String] {
+        var map = all()
+        let key = CategoryMemory.normalized(name.trimmingCharacters(in: .whitespaces))
+        guard !key.isEmpty else { return map }
+        let cleaned = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        map[key] = cleaned.isEmpty ? nil : cleaned
+        save(map)
+        return map
+    }
 }
 
 /// Определяет базовую единицу и количество в ней для строки чека.

@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 
-/// Кандидат в список покупок, собранный из чеков за полгода: базовый продукт
+/// Кандидат в список покупок, собранный из чеков за год: базовый продукт
 /// (все привязанные к нему товары вместе) или отдельный товар без привязки.
 struct PlanCandidate: Identifiable {
     let id: String              // «base|название» для базового продукта, иначе нормализованное название товара
@@ -65,11 +65,33 @@ struct PlanCandidate: Identifiable {
     }
 
     var frequencyText: String {
-        var parts = ["\(receipts) \(Self.times(receipts)) за полгода"]
+        var parts = ["\(receipts) \(Self.times(receipts)) за год"]
         if let intervalDays, receipts >= 2 {
             parts.append("раз в \(max(Int(intervalDays.rounded()), 1)) дн.")
         }
         parts.append(daysSinceLast == 0 ? "последний раз сегодня" : "последний раз \(daysSinceLast) дн. назад")
+        return parts.joined(separator: " · ")
+    }
+
+    /// Краткая строка сведений о позиции — только выбранные в меню «Вид» части.
+    func details(_ options: PlanRowOptions) -> String {
+        var parts: [String] = []
+        if isBaseProduct { parts.append("\(variants) назв.") }
+        if options.frequency {
+            parts.append("\(receipts)× за год")
+            if let intervalDays, receipts >= 2 {
+                parts.append("раз в \(max(Int(intervalDays.rounded()), 1)) дн.")
+            }
+        }
+        if options.last {
+            parts.append(daysSinceLast == 0 ? "сегодня" : "\(daysSinceLast) дн. назад")
+        }
+        if options.store, !store.isEmpty { parts.append(store) }
+        if options.price, price > 0 {
+            var text = money(price)
+            if let otherStore, let otherPrice { text += " (\(otherStore) \(money(otherPrice)))" }
+            parts.append(text)
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -88,6 +110,27 @@ struct PlanCandidate: Identifiable {
         if (2...4).contains(last) && !(12...14).contains(lastTwo) { return "раза" }
         return "раз"
     }
+}
+
+/// Какие сведения показывать в строке позиции.
+struct PlanRowOptions {
+    var frequency = true
+    var last = true
+    var store = true
+    var price = true
+    var weekly = true
+}
+
+/// Конкретный товар с чека, входящий в базовый продукт.
+struct PlanVariant: Identifiable {
+    let id: String              // нормализованное название
+    let name: String
+    /// Где брали последний раз и по какой цене за единицу (после скидки).
+    let store: String
+    let price: Double
+    /// Сколько раз покупали за год.
+    let count: Int
+    let lastDate: Date
 }
 
 /// Одна покупка позиции: строка чека с количеством в базовой единице.
@@ -112,10 +155,9 @@ struct PlanGroup: Identifiable {
     var id: String { category.rawValue }
 }
 
-/// Собирает из чеков за полгода самые частые товары по категориям.
+/// Собирает из чеков за год все купленные товары по категориям, самые частые сверху.
 enum ShoppingPlanner {
-    static let months = 6
-    static let topCount = 15
+    static let months = 12
     private static let hiddenKey = "shopping.planner.hidden"
     /// Строки чека, которые не товары: залог за тару, пакеты, сборы.
     private static let serviceWords = ["kaucj", "torba", "reklam", "opłata", "oplata", "zwrot", "siatka", "залог", "пакет"]
@@ -224,7 +266,7 @@ enum ShoppingPlanner {
                 if lhs.spent != rhs.spent { return lhs.spent > rhs.spent }
                 return lhs.name < rhs.name
             }
-            result.append(PlanGroup(category: category, candidates: Array(list.prefix(topCount))))
+            result.append(PlanGroup(category: category, candidates: list))
         }
         return result
     }
@@ -233,6 +275,28 @@ enum ShoppingPlanner {
     static func candidateID(for name: String, links: [String: String]) -> String {
         let lineKey = CategoryMemory.normalized(name.trimmingCharacters(in: .whitespaces))
         return links[lineKey].map { "base|" + $0.lowercased() } ?? lineKey
+    }
+
+    /// Конкретные товары позиции за год, самые частые сверху.
+    static func variants(for candidateID: String, purchases: [Purchase], now: Date = Date()) -> [PlanVariant] {
+        let since = Calendar.current.date(byAdding: .month, value: -months, to: now) ?? now
+        let links = BaseProductMemory.all()
+        var found: [String: PlanVariant] = [:]
+        for purchase in purchases where purchase.date >= since {
+            for line in purchase.lines where Self.candidateID(for: line.name, links: links) == candidateID {
+                let name = line.name.trimmingCharacters(in: .whitespaces)
+                let key = CategoryMemory.normalized(name)
+                let old = found[key]
+                let isNewer = old.map { purchase.date >= $0.lastDate } ?? true
+                found[key] = PlanVariant(id: key,
+                                         name: isNewer ? name : (old?.name ?? name),
+                                         store: isNewer ? purchase.store : (old?.store ?? purchase.store),
+                                         price: isNewer ? unitPrice(of: line) : (old?.price ?? 0),
+                                         count: (old?.count ?? 0) + 1,
+                                         lastDate: isNewer ? purchase.date : (old?.lastDate ?? purchase.date))
+            }
+        }
+        return found.values.sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
     }
 
     /// Покупки позиции за последние месяцы, новые сверху.
@@ -318,7 +382,7 @@ enum ShoppingPlanner {
     }
 }
 
-/// Составление списка покупок по истории чеков: по категориям, топ-15 в каждой.
+/// Составление списка покупок по истории чеков: по категориям, все товары за год.
 /// Смахнуть вправо — нужно, влево — не нужно.
 struct ShoppingPlannerView: View {
     let onDone: () -> Void
@@ -335,6 +399,23 @@ struct ShoppingPlannerView: View {
     @State private var skipped: Set<String> = []
     /// Позиция, для которой открыта история покупок.
     @State private var historyCandidate: PlanCandidate?
+    /// Товар, для которого открыт выбор базового продукта.
+    @State private var linkTarget: LinkTarget?
+    /// Для продукта выбран конкретный товар: id позиции → товар.
+    @State private var variantChoice: [String: PlanVariant] = [:]
+    @State private var categoriesExpanded = false
+
+    @AppStorage(Prefs.plannerCategoryMenu) private var categoryMenu = false
+    @AppStorage(Prefs.plannerPickVariant) private var pickVariant = false
+    @AppStorage(Prefs.plannerShowFrequency) private var showFrequency = true
+    @AppStorage(Prefs.plannerShowLast) private var showLast = true
+    @AppStorage(Prefs.plannerShowStore) private var showStore = true
+    @AppStorage(Prefs.plannerShowPrice) private var showPrice = true
+    @AppStorage(Prefs.plannerShowWeekly) private var showWeekly = true
+
+    private var rowOptions: PlanRowOptions {
+        PlanRowOptions(frequency: showFrequency, last: showLast, store: showStore, price: showPrice, weekly: showWeekly)
+    }
 
     private var current: PlanGroup? {
         groups.first(where: { $0.category == selected }) ?? groups.first
@@ -346,7 +427,9 @@ struct ShoppingPlannerView: View {
         var sum = 0.0
         for group in groups {
             for candidate in group.candidates {
-                if let count = needed[candidate.id] { sum += candidate.positionPrice * Double(count) }
+                if let count = needed[candidate.id] {
+                    sum += (variantChoice[candidate.id]?.price ?? candidate.positionPrice) * Double(count)
+                }
             }
         }
         return sum
@@ -360,12 +443,16 @@ struct ShoppingPlannerView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if !groups.isEmpty {
-                    categoryChips
+                    if categoryMenu {
+                        categoryDropdown
+                    } else {
+                        categoryChips
+                    }
                 }
                 List {
                     if loaded && groups.isEmpty {
                         Section {
-                            Text("За последние полгода нет чеков с товарами — предлагать пока нечего. Подключите чеки Biedronka и Lidl в настройках или добавьте покупки вручную.")
+                            Text("За последний год нет чеков с товарами — предлагать пока нечего. Подключите чеки Biedronka и Lidl в настройках или добавьте покупки вручную.")
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -373,6 +460,7 @@ struct ShoppingPlannerView: View {
                         groupSections(group)
                     }
                 }
+                .environment(\.defaultMinListRowHeight, 0)
             }
             .navigationTitle("Что купить")
             .navigationBarTitleDisplayMode(.inline)
@@ -380,38 +468,118 @@ struct ShoppingPlannerView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Отмена") { onDone() }
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Section("Показывать в строке") {
+                            Toggle("Сколько раз брали", isOn: $showFrequency)
+                            Toggle("Когда последний раз", isOn: $showLast)
+                            Toggle("Где брать", isOn: $showStore)
+                            Toggle("Цена", isOn: $showPrice)
+                            Toggle("Потребление в неделю", isOn: $showWeekly)
+                        }
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                }
             }
             .safeAreaInset(edge: .bottom) {
                 summaryBar
             }
         }
-        .sheet(item: $historyCandidate) { candidate in
+        .sheet(item: $linkTarget, onDismiss: reload) { target in
+            BaseProductLinkSheet(target: target) { _ in }
+        }
+        .sheet(item: $historyCandidate, onDismiss: reload) { candidate in
             NavigationStack {
                 PlanHistoryView(candidate: candidate,
-                                transactions: ShoppingPlanner.transactions(for: candidate.id, purchases: purchases))
+                                transactions: ShoppingPlanner.transactions(for: candidate.id, purchases: purchases),
+                                variants: pickVariant && candidate.isBaseProduct
+                                    ? ShoppingPlanner.variants(for: candidate.id, purchases: purchases) : []) { variant in
+                    variantChoice[candidate.id] = variant
+                    needed[candidate.id] = 1
+                    skipped.remove(candidate.id)
+                }
             }
             .presentationDetents([.medium, .large])
         }
         .task {
             guard !loaded else { return }
-            let existing = Set(items.filter { !$0.isBought }.map { CategoryMemory.normalized($0.name) })
-            groups = ShoppingPlanner.groups(purchases: purchases, excluding: existing)
+            reload()
             selected = groups.first?.category
             loaded = true
         }
     }
 
+    /// Пересобирает подсказки — в том числе после смены привязок к базовым продуктам.
+    private func reload() {
+        let existing = Set(items.filter { !$0.isBought }.map { CategoryMemory.normalized($0.name) })
+        groups = ShoppingPlanner.groups(purchases: purchases, excluding: existing)
+    }
+
     // MARK: - Части экрана
+
+    /// «3/15» — сколько позиций категории уже разобрано.
+    private func progress(_ group: PlanGroup) -> String {
+        "\(group.candidates.filter { isDecided($0) }.count)/\(group.candidates.count)"
+    }
+
+    /// Категории скрываемым выпадающим списком.
+    private var categoryDropdown: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation { categoriesExpanded.toggle() }
+            } label: {
+                HStack {
+                    Text(current.map { "\($0.category.rawValue) \(progress($0))" } ?? "Категории")
+                        .font(.subheadline.bold())
+                    Spacer()
+                    Image(systemName: categoriesExpanded ? "chevron.up" : "chevron.down")
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if categoriesExpanded {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(groups) { group in
+                            Button {
+                                selected = group.category
+                                withAnimation { categoriesExpanded = false }
+                            } label: {
+                                HStack {
+                                    Text(group.category.rawValue)
+                                    Spacer()
+                                    Text(progress(group)).foregroundStyle(.secondary).monospacedDigit()
+                                    Image(systemName: "checkmark")
+                                        .opacity(group.category == current?.category ? 1 : 0)
+                                }
+                                .font(.subheadline)
+                                .padding(.horizontal)
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 300)
+            }
+            Divider()
+        }
+        .background(.bar)
+    }
 
     private var categoryChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(groups) { group in
-                    let decided = group.candidates.filter { isDecided($0) }.count
                     Button {
                         selected = group.category
                     } label: {
-                        Text("\(group.category.rawValue) \(decided)/\(group.candidates.count)")
+                        Text("\(group.category.rawValue) \(progress(group))")
                             .font(.subheadline)
                     }
                     .buttonStyle(.bordered)
@@ -431,7 +599,10 @@ struct ShoppingPlannerView: View {
 
         Section {
             ForEach(pending) { candidate in
-                CandidateRow(candidate: candidate)
+                CandidateRow(candidate: candidate, options: rowOptions) {
+                    linkTarget = LinkTarget(name: candidate.name)
+                }
+                    .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
                     .contentShape(Rectangle())
                     .onTapGesture { historyCandidate = candidate }
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -466,9 +637,9 @@ struct ShoppingPlannerView: View {
                 }
             }
         } header: {
-            Text("\(group.category.rawValue): топ-\(group.candidates.count)")
+            Text("\(group.category.rawValue): \(group.candidates.count) поз. за год")
         } footer: {
-            Text("Нажатие на позицию — её покупки за три месяца с ценами. Смахните вправо — нужно, влево — не нужно. «Не предлагать» убирает позицию из подсказок насовсем. «В неделю» — среднее потребление за период чеков, оно же предлагается как количество. Товары, привязанные к базовому продукту, считаются вместе.")
+            Text("Нажатие на позицию — её покупки за три месяца с ценами; значок связи справа привязывает товар к базовому продукту, и привязка сразу действует во всех чеках. Что показывать в строках — в меню справа вверху. Смахните вправо — нужно, влево — не нужно. «Не предлагать» убирает позицию из подсказок насовсем. «В неделю» — среднее потребление за период чеков, оно же предлагается как количество. Товары, привязанные к базовому продукту, считаются вместе.")
         }
 
         if !taken.isEmpty {
@@ -477,8 +648,18 @@ struct ShoppingPlannerView: View {
                     HStack {
                         ChainBadge(chain: storeChain(candidate.store))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(candidate.name).lineLimit(2)
-                            Text(candidate.storeText).font(.caption).foregroundStyle(.secondary)
+                            if let variant = variantChoice[candidate.id] {
+                                Text(variant.name).lineLimit(2)
+                                HStack(spacing: 6) {
+                                    TagLabel(text: "конкретный товар", color: .orange)
+                                    Text("из «\(candidate.name)»").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Text("\(variant.store.isEmpty ? "Магазин не указан" : "Где брать: " + variant.store) · \(money(variant.price))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                Text(candidate.name).lineLimit(2)
+                                Text(candidate.storeText).font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         Spacer()
                         Text(amountLabel(candidate))
@@ -492,6 +673,7 @@ struct ShoppingPlannerView: View {
                     .swipeActions {
                         Button("Убрать", role: .destructive) {
                             needed[candidate.id] = nil
+                            variantChoice[candidate.id] = nil
                         }
                     }
                 }
@@ -536,7 +718,7 @@ struct ShoppingPlannerView: View {
     /// Количество в разделе «Берём»: недельная порция в кг или литрах либо число штук.
     private func amountLabel(_ candidate: PlanCandidate) -> String {
         let count = needed[candidate.id] ?? 1
-        if candidate.isMeasured, let weekly = candidate.weeklyText {
+        if variantChoice[candidate.id] == nil, candidate.isMeasured, let weekly = candidate.weeklyText {
             return count > 1 ? "≈\(weekly) ×\(count)" : "≈\(weekly)"
         }
         return "×\(count)"
@@ -553,11 +735,13 @@ struct ShoppingPlannerView: View {
         for group in groups {
             for candidate in group.candidates {
                 guard let count = needed[candidate.id] else { continue }
-                let item = ShoppingItem(name: candidate.name, store: candidate.store)
+                // Для продукта мог быть выбран конкретный товар — тогда в список идёт он.
+                let variant = variantChoice[candidate.id]
+                let item = ShoppingItem(name: variant?.name ?? candidate.name, store: variant?.store ?? candidate.store)
                 item.count = count
                 item.categoryRaw = candidate.category.rawValue
-                item.priceHint = candidate.positionPrice
-                if candidate.isMeasured, let weekly = candidate.weeklyText { item.quantity = "≈\(weekly)" }
+                item.priceHint = variant?.price ?? candidate.positionPrice
+                if variant == nil, candidate.isMeasured, let weekly = candidate.weeklyText { item.quantity = "≈\(weekly)" }
                 context.insert(item)
             }
         }
@@ -566,37 +750,42 @@ struct ShoppingPlannerView: View {
     }
 }
 
+/// Компактная строка позиции: название, краткие сведения по выбранным опциям и потребление в неделю.
 private struct CandidateRow: View {
     let candidate: PlanCandidate
+    let options: PlanRowOptions
+    /// Открыть выбор базового продукта для товара.
+    let onLink: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .center, spacing: 8) {
             ChainBadge(chain: storeChain(candidate.store))
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
                     if candidate.isBaseProduct {
-                        Image(systemName: "link").font(.caption).foregroundStyle(.green)
+                        Image(systemName: "link").font(.caption2).foregroundStyle(.green)
                     }
-                    Text(candidate.name).lineLimit(2)
-                    if candidate.isDue {
-                        Text("пора")
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.orange.opacity(0.2), in: Capsule())
-                            .foregroundStyle(.orange)
-                    }
+                    Text(candidate.name).font(.subheadline).lineLimit(1)
+                    if candidate.isDue { TagLabel(text: "пора", color: .orange) }
                 }
-                if let weekly = candidate.weeklyText {
-                    Text("В неделю: ≈\(weekly)" + (candidate.isBaseProduct ? " · \(candidate.variants) назв." : ""))
-                        .font(.caption.bold()).foregroundStyle(.teal)
+                let details = candidate.details(options)
+                if !details.isEmpty {
+                    Text(details).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 }
-                Text(candidate.frequencyText)
-                    .font(.caption).foregroundStyle(.secondary)
-                Text(candidate.storeText)
-                    .font(.caption).foregroundStyle(.secondary)
             }
-            Spacer()
+            Spacer(minLength: 6)
+            if options.weekly, let weekly = candidate.weeklyText {
+                Text("≈\(weekly)/нед.")
+                    .font(.caption.bold()).monospacedDigit().foregroundStyle(.teal)
+                    .fixedSize()
+            }
+            if !candidate.isBaseProduct {
+                Button(action: onLink) {
+                    Image(systemName: "link").font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .tint(Color.secondary)
+            }
         }
     }
 }
@@ -605,8 +794,13 @@ private struct CandidateRow: View {
 private struct PlanHistoryView: View {
     let candidate: PlanCandidate
     let transactions: [PlanTransaction]
+    /// Конкретные товары продукта, которые можно взять вместо него; пусто — выбор выключен.
+    let variants: [PlanVariant]
+    let onPickVariant: (PlanVariant) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var links = BaseProductMemory.all()
+    @State private var linkTarget: LinkTarget?
 
     /// Единица, в которой позицию покупали чаще всего, — по ней считается средняя цена.
     private var mainUnit: BaseUnit? {
@@ -617,6 +811,31 @@ private struct PlanHistoryView: View {
 
     var body: some View {
         List {
+            if !variants.isEmpty {
+                Section {
+                    ForEach(variants) { variant in
+                        Button {
+                            onPickVariant(variant)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(variant.name).font(.caption).foregroundStyle(Color.primary).lineLimit(1)
+                                    Text("\(variant.count)× за год · \(variant.store.isEmpty ? "магазин не указан" : variant.store) · \(money(variant.price))")
+                                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Image(systemName: "cart.badge.plus")
+                            }
+                        }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                    }
+                } header: {
+                    Text("Взять конкретный товар")
+                } footer: {
+                    Text("В список попадёт именно этот товар, а не продукт целиком, с пометкой «конкретный товар».")
+                }
+            }
             if transactions.isEmpty {
                 Text("За последние три месяца покупок нет.").foregroundStyle(.secondary)
             } else {
@@ -627,13 +846,20 @@ private struct PlanHistoryView: View {
                     ForEach(transactions) { item in
                         row(item)
                             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                            .contentShape(Rectangle())
+                            .onTapGesture { linkTarget = LinkTarget(name: item.name) }
                     }
                 } header: {
                     Text("Покупки за 3 месяца")
+                } footer: {
+                    Text("Нажмите на покупку, чтобы указать или сменить её базовый продукт — привязка действует во всех чеках с этим товаром.")
                 }
             }
         }
         .environment(\.defaultMinListRowHeight, 0)
+        .sheet(item: $linkTarget) { target in
+            BaseProductLinkSheet(target: target) { links = $0 }
+        }
         .navigationTitle(candidate.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -664,6 +890,10 @@ private struct PlanHistoryView: View {
                 Text(item.name).font(.caption).lineLimit(1)
                 Text("\(item.date.formatted(.dateTime.day().month(.abbreviated))) · \(item.store.isEmpty ? "магазин не указан" : item.store)")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                if let base = BaseProductMemory.title(for: item.name, in: links) {
+                    Label(base, systemImage: "link")
+                        .font(.caption2).foregroundStyle(.green).lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 1) {
