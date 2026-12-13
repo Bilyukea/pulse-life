@@ -33,6 +33,11 @@ struct ProductDirectoryView: View {
     var body: some View {
         List {
             Section {
+                NavigationLink {
+                    BulkLinkView()
+                } label: {
+                    Label("Привязать товары группой", systemImage: "checklist")
+                }
                 Button {
                     showCategories = true
                 } label: {
@@ -80,6 +85,7 @@ struct ProductDirectoryView: View {
 
     private func reload() {
         links = BaseProductMemory.all()
+        collectNames()
         revision += 1
     }
 
@@ -269,5 +275,183 @@ struct CategoryNamesView: View {
 
     private func binding(_ category: FoodCategory) -> Binding<String> {
         Binding(get: { titles[category.rawValue] ?? "" }, set: { titles[category.rawValue] = $0 })
+    }
+}
+
+/// Привязка группой: отметить несколько товаров с чеков и привязать их к одному базовому продукту.
+struct BulkLinkView: View {
+    @Query(sort: \Purchase.date) private var purchases: [Purchase]
+
+    @State private var links = BaseProductMemory.all()
+    @State private var entries: [Entry] = []
+    @State private var selected: Set<String> = []
+    @State private var query = ""
+    @State private var showLinked = false
+    @State private var showPicker = false
+
+    /// Товар с чеков: все покупки под одним названием.
+    struct Entry: Identifiable {
+        let id: String              // нормализованное название
+        let name: String
+        /// Название без польских диакритик — для поиска.
+        let searchText: String
+        let count: Int
+        let category: FoodCategory
+    }
+
+    private var visible: [Entry] {
+        let text = Self.folded(query.trimmingCharacters(in: .whitespaces))
+        return entries.filter { entry in
+            (showLinked || links[entry.id] == nil) && (text.isEmpty || entry.searchText.contains(text))
+        }
+    }
+
+    private var allVisibleSelected: Bool {
+        let shown = visible
+        return !shown.isEmpty && shown.allSatisfy { selected.contains($0.id) }
+    }
+
+    private var selectedHasLinks: Bool {
+        selected.contains { links[$0] != nil }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("Показывать уже привязанные", isOn: $showLinked)
+            } footer: {
+                Text("Отметьте товары и нажмите «Привязать»: все они получат один базовый продукт, и привязка сразу применится во всех чеках. Поиск помогает собрать похожие — например, «jabl» найдёт все яблоки.")
+            }
+            Section {
+                if visible.isEmpty {
+                    Text(entries.isEmpty ? "В чеках пока нет товаров." : "Ничего не найдено.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(visible) { entry in
+                    Button {
+                        toggle(entry.id)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: selected.contains(entry.id) ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(selected.contains(entry.id) ? Color.accentColor : Color.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(entry.name).foregroundStyle(Color.primary).lineLimit(1)
+                                Text(subtitle(entry)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
+                }
+            } header: {
+                HStack {
+                    Text("Товары: \(visible.count)")
+                    Spacer()
+                    Button(allVisibleSelected ? "Снять все" : "Выбрать все") { toggleAll() }
+                        .font(.caption)
+                        .disabled(visible.isEmpty)
+                }
+                .textCase(nil)
+            }
+        }
+        .environment(\.defaultMinListRowHeight, 0)
+        .searchable(text: $query, prompt: "Поиск по названию с чека")
+        .navigationTitle("Привязка группой")
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) { bar }
+        .sheet(isPresented: $showPicker) {
+            NavigationStack {
+                BaseProductPicker(lineName: entries.first(where: { selected.contains($0.id) })?.name ?? "",
+                                  current: nil,
+                                  known: BaseProductMemory.titles(in: links)) { title in
+                    apply(title)
+                }
+            }
+        }
+        .task { build() }
+    }
+
+    private var bar: some View {
+        HStack {
+            Text("Выбрано: \(selected.count)").font(.subheadline.bold())
+            Spacer()
+            if selectedHasLinks {
+                Button("Отвязать") { apply(nil) }
+                    .buttonStyle(.bordered)
+            }
+            Button("Привязать…") { showPicker = true }
+                .buttonStyle(.borderedProminent)
+                .disabled(selected.isEmpty)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private func subtitle(_ entry: Entry) -> String {
+        var parts = ["\(entry.count)× в чеках", entry.category.title]
+        if let product = links[entry.id] { parts.append("→ \(product)") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func toggle(_ id: String) {
+        if selected.contains(id) {
+            selected.remove(id)
+        } else {
+            selected.insert(id)
+        }
+    }
+
+    private func toggleAll() {
+        let ids = visible.map(\.id)
+        if allVisibleSelected {
+            for id in ids { selected.remove(id) }
+        } else {
+            for id in ids { selected.insert(id) }
+        }
+    }
+
+    /// Привязывает все отмеченные товары к продукту; nil — отвязывает.
+    private func apply(_ title: String?) {
+        for id in selected { BaseProductMemory.setLink(title, for: id) }
+        links = BaseProductMemory.all()
+        selected = []
+    }
+
+    /// Собирает из всех чеков товары с числом покупок, самые частые сверху.
+    private func build() {
+        struct Stats {
+            var name = ""
+            var latest = Date.distantPast
+            var count = 0
+            var category = FoodCategory.other
+        }
+        var stats: [String: Stats] = [:]
+        for purchase in purchases {
+            for line in purchase.lines {
+                let name = line.name.trimmingCharacters(in: .whitespaces)
+                let key = CategoryMemory.normalized(name)
+                guard !key.isEmpty, !ShoppingPlanner.serviceWords.contains(where: { key.contains($0) }) else { continue }
+                var item = stats[key] ?? Stats()
+                item.count += 1
+                if purchase.date >= item.latest {
+                    item.latest = purchase.date
+                    item.name = name
+                    item.category = CategoryMemory.category(for: name)
+                        ?? (line.category == .other ? FoodCategory.guess(name) : line.category)
+                }
+                stats[key] = item
+            }
+        }
+        entries = stats.map { key, item in
+            Entry(id: key, name: item.name, searchText: Self.folded(key), count: item.count, category: item.category)
+        }
+        .sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
+    }
+
+    /// Нижний регистр без польских диакритик: «Jabłka» → «jablka».
+    private static func folded(_ text: String) -> String {
+        let map: [Character: Character] = ["ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o", "ś": "s", "ź": "z", "ż": "z"]
+        return String(text.lowercased().map { map[$0] ?? $0 })
     }
 }

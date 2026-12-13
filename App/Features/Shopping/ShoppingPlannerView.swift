@@ -160,7 +160,7 @@ enum ShoppingPlanner {
     static let months = 12
     private static let hiddenKey = "shopping.planner.hidden"
     /// Строки чека, которые не товары: залог за тару, пакеты, сборы.
-    private static let serviceWords = ["kaucj", "torba", "reklam", "opłata", "oplata", "zwrot", "siatka", "залог", "пакет"]
+    static let serviceWords = ["kaucj", "torba", "reklam", "opłata", "oplata", "zwrot", "siatka", "залог", "пакет"]
 
     static var hidden: Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: hiddenKey) ?? [])
