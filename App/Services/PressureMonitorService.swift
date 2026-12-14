@@ -66,6 +66,9 @@ enum PressureSource: String {
     case health
     /// Напрямую по Bluetooth, стандартный профиль Blood Pressure.
     case bluetooth
+    /// Напрямую по фирменному шифрованному протоколу Omron (M2+ Connect / X2+ Connect, HEM-7188T1).
+    /// Нужно один раз сопрячь тонометр с приложением — см. `OmronSecureClient`.
+    case direct
 
     static let key = "pressure.source"
     static var current: PressureSource {
@@ -97,6 +100,10 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
     /// Итог последней завершённой серии — показывается на экране до следующей.
     @Published private(set) var lastAverage: PressureAverage?
     @Published private(set) var deviceName: String? = UserDefaults.standard.string(forKey: "pressure.deviceName")
+    /// Тонометр сопряжён с приложением по шифрованному протоколу (ключ лежит в связке ключей).
+    @Published private(set) var isDirectPaired = OmronCredential.key != nil
+    /// Идёт сопряжение по шифрованному протоколу.
+    @Published private(set) var isPairing = false
 
     /// Вызывается на главном потоке с замерами завершённой серии.
     var onSeries: (([PressureSample]) -> Void)?
@@ -126,6 +133,8 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
     private var isPolling = false
     /// Замеры из «Здоровья», убранные из серии вручную, — чтобы следующий опрос не вернул их обратно.
     private var dismissed: Set<Date> = []
+    /// Подключение по шифрованному протоколу; создаётся при первом обращении, работает на главном потоке.
+    private var direct: OmronSecureClient?
 
     // MARK: - Управление
 
@@ -140,14 +149,14 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
         seriesStart = now
         activeSource = PressureSource.current
         isSeriesActive = true
-        if activeSource == .health {
+        if activeSource == .health || activeSource == .direct {
             // Берём и замеры, сделанные за четверть часа до нажатия кнопки.
             var from = now.addingTimeInterval(-15 * 60)
             if let lastSaved, lastSaved >= from { from = lastSaved.addingTimeInterval(1) }
             windowStart = from
             isListening = true
             status = prompt
-            startPolling()
+            if activeSource == .health { startPolling() } else { startDirect(.read) }
         } else {
             windowStart = now.addingTimeInterval(-120)
             listen()
@@ -182,12 +191,99 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
 
     /// Забрать из памяти тонометра замеры, сделанные без телефона (без серии).
     func readMemory() {
-        guard !isSeriesActive else { return }
-        listen()
+        guard !isSeriesActive, !isPairing else { return }
+        activeSource = PressureSource.current
+        if activeSource == .direct {
+            isListening = true
+            status = "Жду тонометр: нажмите на нём кнопку Bluetooth или сделайте замер"
+            startDirect(.read)
+        } else {
+            listen()
+        }
     }
 
     func stop() {
         if isSeriesActive { cancelSeries() } else { stopListening(); status = "Тонометр не подключён" }
+    }
+
+    // MARK: - Шифрованный протокол Omron (M2+ Connect)
+
+    private static let pairedAtKey = "omron.secure.pairedAt"
+
+    /// Сопрячь тонометр с приложением. Тонометр должен быть в режиме «P».
+    func pairDirect() {
+        guard !isSeriesActive, !isPairing else { return }
+        stopListening()
+        isPairing = true
+        isListening = true
+        status = "Удерживайте кнопку Bluetooth на тонометре, пока не замигает «P»"
+        startDirect(.pair)
+    }
+
+    /// Забыть ключ сопряжения. В самом тонометре при этом ничего не меняется.
+    func forgetDirect() {
+        stopListening()
+        OmronCredential.forget()
+        isDirectPaired = false
+        status = "Сопряжение забыто"
+    }
+
+    private func startDirect(_ mode: OmronSecureClient.Mode) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let client = self.direct ?? self.makeDirect()
+            client.start(mode)
+        }
+    }
+
+    private func stopDirect() {
+        Task { @MainActor [weak self] in self?.direct?.stop() }
+    }
+
+    @MainActor
+    private func makeDirect() -> OmronSecureClient {
+        let client = OmronSecureClient()
+        client.onStatus = { [weak self] text in self?.status = text }
+        client.onFailure = { [weak self] text in
+            guard let self else { return }
+            self.status = text
+            if self.isPairing {
+                self.isPairing = false
+                self.isListening = false
+            }
+        }
+        client.onPaired = { [weak self] in
+            guard let self else { return }
+            self.isPairing = false
+            self.isListening = false
+            self.isDirectPaired = true
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.pairedAtKey)
+            self.status = "Тонометр сопряжён. Нажмите на нём START/STOP, чтобы выйти из режима «P»"
+        }
+        client.onRecords = { [weak self] records in self?.acceptDirect(records) }
+        direct = client
+        return client
+    }
+
+    /// Память тонометра после очередного подключения: всегда все записи, поэтому отбираем сами.
+    private func acceptDirect(_ records: [PressureSample]) {
+        // Замеры, сделанные до сопряжения с Pulse Life, не берём: их уже забрал OMRON connect,
+        // а часы тонометра до сопряжения могли идти неверно.
+        let pairedAt = Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: Self.pairedAtKey))
+        let usable = records.filter { record in
+            guard let date = record.deviceDate, date >= pairedAt else { return false }
+            return !dismissed.contains(date)
+        }
+        if usable.isEmpty {
+            if !isSeriesActive {
+                status = "В памяти тонометра замеров нет"
+                stopListening()
+            }
+            return
+        }
+        accept(usable)
+        // Вне серии хватает одного чтения памяти.
+        if !isSeriesActive, isListening { stopListening() }
     }
 
     /// Замер, введённый вручную, — если тонометр не передал результат.
@@ -266,6 +362,8 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
 
     private func stopListening() {
         isListening = false
+        isPairing = false
+        stopDirect()
         pollTimer?.invalidate()
         pollTimer = nil
         central?.stopScan()
@@ -438,14 +536,17 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
                 guard let date = record.deviceDate else { return false }
                 return date >= from && date <= to
             }
-            // Часы тонометра не выставлены — свежим считаем последний замер из переданных.
-            if fresh.isEmpty, var last = records.last {
+            // Стандартный профиль или ручной ввод без времени тонометра — свежим считаем последний из переданных.
+            // Шифрованный протокол и «Здоровье» каждый раз отдают и старые записи, там так делать нельзя.
+            let undated = activeSource == .bluetooth || records.allSatisfy({ $0.deviceDate == nil })
+            if fresh.isEmpty, undated, var last = records.last {
                 last.date = Date()
                 fresh = [last]
             }
             let freshIDs = Set(fresh.map(\.id))
             stored = records.filter { !freshIDs.contains($0.id) }
 
+            let before = series.count
             for sample in fresh where series.count < Self.seriesSize {
                 let duplicate = series.contains {
                     $0.deviceDate != nil && $0.deviceDate == sample.deviceDate
@@ -455,11 +556,13 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
             }
             if series.count >= Self.seriesSize {
                 finishSeries()
-            } else if activeSource == .bluetooth {
+            } else if series.count == before {
+                status = prompt
+            } else if activeSource == .health {
+                status = prompt
+            } else {
                 nextMeasurementAt = Date().addingTimeInterval(Self.restSeconds)
                 status = "Замер \(series.count) из \(Self.seriesSize) получен. Посидите спокойно минуту и нажмите START ещё раз"
-            } else {
-                status = prompt
             }
         } else {
             status = "Из памяти тонометра получено замеров: \(records.count)"

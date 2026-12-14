@@ -7,6 +7,8 @@
 - `Shared/` — модели SwiftData и общий код
 - `Widgets/` — виджеты iPhone
 - `WatchApp/` — приложение часов
+- `App/Services/OmronSecureLink.swift` — прямое сопряжение с тонометром Omron M2+ Connect (HEM-7188T1);
+  протокол перенесён из eigger/hass-omron (MIT)
 - `project.yml` — описание проекта для XcodeGen (`.xcodeproj` в git не хранится)
 - `codemagic.yaml` — сборки: `check` (компиляция), `testflight`
 

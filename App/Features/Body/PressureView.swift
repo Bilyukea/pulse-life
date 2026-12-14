@@ -11,7 +11,22 @@ struct PressureView: View {
     @AppStorage(PressureSource.key) private var sourceRaw = PressureSource.health.rawValue
     @State private var showManual = false
 
+    @State private var showForget = false
+
     private var viaHealth: Bool { sourceRaw == PressureSource.health.rawValue }
+    private var isDirect: Bool { sourceRaw == PressureSource.direct.rawValue }
+
+    private var footer: String {
+        if viaHealth {
+            return "Замеры идут через OMRON connect. Один раз включите в OMRON connect передачу данных в «Здоровье» и разрешите Pulse Life читать давление и пульс. Дальше: «Измерить давление», три замера кнопкой START с паузой в минуту, затем откройте OMRON connect, дождитесь синхронизации и вернитесь сюда. Приложение возьмёт новые замеры за последние 15 минут и сохранит среднее."
+        }
+        if isDirect {
+            return monitor.isDirectPaired
+                ? "Тонометр сопряжён с Pulse Life. Нажмите «Измерить давление» и сделайте три замера кнопкой START с паузой в минуту — после замера тонометр выходит на связь, и приложение забирает результат из его памяти. Если замер не пришёл, коротко нажмите на тонометре кнопку Bluetooth. Запустить замер с телефона нельзя: накачка начинается только кнопкой на тонометре. Время замеров — по часам тонометра, они выставляются при сопряжении."
+                : "Экспериментально, только для M2+ Connect и X2+ Connect (HEM-7188T1). Удерживайте кнопку Bluetooth на тонометре, пока не замигает «P», и нажмите «Сопрячь тонометр»; на запрос iPhone о создании пары ответьте согласием. При сопряжении приложение записывает в память тонометра свою регистрацию и текущее время. После этого OMRON connect, скорее всего, перестанет получать замеры, пока тонометр не сопрягут с ним заново."
+        }
+        return "Для моделей Omron со стандартным профилем Bluetooth. Нажмите «Измерить давление» и сделайте три замера кнопкой START с паузой в минуту — после каждого тонометр сам передаёт результат, приложение сохранит среднее. Первый раз: удерживайте на тонометре кнопку Bluetooth, пока не замигает «P», и подтвердите создание пары. Если открыт OMRON connect, закройте его — иначе замеры заберёт он."
+    }
 
     var body: some View {
         List {
@@ -63,28 +78,40 @@ struct PressureView: View {
                 } else {
                     Picker("Источник замеров", selection: $sourceRaw) {
                         Text("OMRON connect").tag(PressureSource.health.rawValue)
-                        Text("Bluetooth напрямую").tag(PressureSource.bluetooth.rawValue)
+                        Text("Напрямую (M2+ Connect)").tag(PressureSource.direct.rawValue)
+                        Text("Bluetooth, стандартный профиль").tag(PressureSource.bluetooth.rawValue)
                     }
-                    Button {
-                        monitor.startSeries(after: readings.first?.date)
-                    } label: {
-                        Label("Измерить давление (\(PressureMonitorService.seriesSize) замера)", systemImage: "heart.text.square")
-                    }
-                    if !viaHealth {
+                    .disabled(monitor.isPairing)
+                    if isDirect, !monitor.isDirectPaired {
                         Button {
-                            monitor.isListening ? monitor.stop() : monitor.readMemory()
+                            monitor.isPairing ? monitor.stop() : monitor.pairDirect()
                         } label: {
-                            Label(monitor.isListening ? "Остановить" : "Прочитать память тонометра",
-                                  systemImage: "clock.arrow.circlepath")
+                            Label(monitor.isPairing ? "Отменить сопряжение" : "Сопрячь тонометр",
+                                  systemImage: "link")
+                        }
+                    } else {
+                        Button {
+                            monitor.startSeries(after: readings.first?.date)
+                        } label: {
+                            Label("Измерить давление (\(PressureMonitorService.seriesSize) замера)", systemImage: "heart.text.square")
+                        }
+                        if !viaHealth {
+                            Button {
+                                monitor.isListening ? monitor.stop() : monitor.readMemory()
+                            } label: {
+                                Label(monitor.isListening ? "Остановить" : "Прочитать память тонометра",
+                                      systemImage: "clock.arrow.circlepath")
+                            }
+                        }
+                        if isDirect {
+                            Button("Забыть сопряжение", role: .destructive) { showForget = true }
                         }
                     }
                 }
             } header: {
                 Text("Тонометр Omron")
             } footer: {
-                Text(viaHealth
-                     ? "Для M2+ Connect (HEM-7188T1): тонометр шифрует обмен, поэтому замеры идут через OMRON connect. Один раз включите в OMRON connect передачу данных в «Здоровье» и разрешите Pulse Life читать давление и пульс. Дальше: «Измерить давление», три замера кнопкой START с паузой в минуту, затем откройте OMRON connect, дождитесь синхронизации и вернитесь сюда. Приложение возьмёт новые замеры за последние 15 минут и сохранит среднее. Запустить замер с телефона нельзя: накачка начинается только кнопкой на тонометре."
-                     : "Для моделей Omron со стандартным профилем Bluetooth. Нажмите «Измерить давление» и сделайте три замера кнопкой START с паузой в минуту — после каждого тонометр сам передаёт результат, приложение сохранит среднее. Первый раз: удерживайте на тонометре кнопку Bluetooth, пока не замигает «P», и подтвердите создание пары. Если открыт OMRON connect, закройте его — иначе замеры заберёт он.")
+                Text(footer)
             }
 
             if let last = readings.first {
@@ -162,6 +189,11 @@ struct PressureView: View {
                 monitor.addManual(systolic: systolic, diastolic: diastolic, pulse: pulse)
             }
         }
+        .confirmationDialog("Забыть сопряжение с тонометром?", isPresented: $showForget, titleVisibility: .visible) {
+            Button("Забыть", role: .destructive) { monitor.forgetDirect() }
+        } message: {
+            Text("Ключ удалится из iPhone. Чтобы снова читать замеры напрямую, тонометр придётся сопрячь заново.")
+        }
         .sensoryFeedback(.success, trigger: monitor.series.count)
         .onChange(of: monitor.isSeriesActive, initial: true) { _, active in
             // Во время серии экран не гаснет: приложение ждёт тонометр, пока открыто.
@@ -169,8 +201,8 @@ struct PressureView: View {
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
-            // Начатая серия переживает уход с экрана; простое ожидание тонометра — нет.
-            if !monitor.isSeriesActive { monitor.stop() }
+            // Начатая серия и сопряжение переживают уход с экрана; простое ожидание тонометра — нет.
+            if !monitor.isSeriesActive, !monitor.isPairing { monitor.stop() }
         }
     }
 }
