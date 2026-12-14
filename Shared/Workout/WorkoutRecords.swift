@@ -6,6 +6,8 @@ struct TimelinePoint: Codable, Hashable {
     var speed: Double
     var incline: Double
     var name: String
+    /// Вид отрезка (`Segment.Kind`); в старых записях его нет.
+    var kind: String? = nil
 }
 
 /// Итог тренировки на дорожке: приходит с часов, хранится в журнале.
@@ -17,6 +19,17 @@ struct TreadmillSummary: Codable {
     var hr: [HRPoint]
     var timeline: [TimelinePoint]
     var transitions: [TransitionLogEntry]
+    /// Посекундная запись датчиков; в старых записях её нет.
+    var samples: [RunSample]? = nil
+    /// Бег на улице (GPS, барометр), а не на дорожке.
+    var outdoor: Bool? = nil
+    /// Тест восстановления: пульс в момент остановки и падение за 2 минуты.
+    var recoveryPeak: Double? = nil
+    var recoveryDrop: Double? = nil
+    /// Активные килокалории по данным часов.
+    var kcal: Double? = nil
+    /// Окно усреднения, выбранное на часах, с.
+    var window: Int? = nil
 
     var avgHR: Double { hr.isEmpty ? 0 : hr.map(\.bpm).reduce(0, +) / Double(hr.count) }
     var maxHR: Double { hr.map(\.bpm).max() ?? 0 }

@@ -35,6 +35,7 @@ final class HealthKitService: ObservableObject {
     private let bodyFat = HKQuantityType(.bodyFatPercentage)
     private let leanMass = HKQuantityType(.leanBodyMass)
     private let sleep = HKCategoryType(.sleepAnalysis)
+    private let restingHR = HKQuantityType(.restingHeartRate)
 
     private var writeTypes: [HKQuantityType] { [energy, protein, fat, carbs, water, caffeine] }
 
@@ -45,7 +46,7 @@ final class HealthKitService: ObservableObject {
         let share: Set<HKSampleType> = [energy, protein, fat, carbs, water, caffeine, HKObjectType.workoutType(),
                                         bodyMass, bodyFat, leanMass]
         let read: Set<HKObjectType> = [bodyMass, activeEnergy, basalEnergy, stepCount, HKObjectType.workoutType(),
-                                       bodyFat, leanMass, sleep]
+                                       bodyFat, leanMass, sleep, restingHR]
         try? await store.requestAuthorization(toShare: share, read: read)
     }
 
@@ -239,6 +240,31 @@ final class HealthKitService: ObservableObject {
                                             start: date, end: date))
         }
         save(samples)
+    }
+
+    // MARK: Пульс покоя
+
+    /// Последнее значение пульса покоя за неделю и среднее за эту неделю.
+    func restingHeartRate() async -> (latest: Double, average: Double)? {
+        guard isAvailable else { return nil }
+        // Доступ к новому типу данных запрашивается при первом обращении.
+        let store = self.store
+        let type = restingHR
+        try? await store.requestAuthorization(toShare: [], read: [type])
+        let from = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
+        let predicate = HKQuery.predicateForSamples(withStart: from, end: nil)
+        let samples: [HKQuantitySample] = await withCheckedContinuation { continuation in
+            let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
+            let query = HKSampleQuery(sampleType: type, predicate: predicate,
+                                      limit: HKObjectQueryNoLimit, sortDescriptors: [sort]) { _, result, _ in
+                continuation.resume(returning: (result as? [HKQuantitySample]) ?? [])
+            }
+            store.execute(query)
+        }
+        let unit = HKUnit.count().unitDivided(by: .minute())
+        let values = samples.map { $0.quantity.doubleValue(for: unit) }
+        guard let latest = values.last else { return nil }
+        return (latest, values.reduce(0, +) / Double(values.count))
     }
 
     // MARK: Сон

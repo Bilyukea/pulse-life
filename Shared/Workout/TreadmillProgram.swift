@@ -138,4 +138,17 @@ extension TreadmillProgram {
     )
 
     static let builtIn: [TreadmillProgram] = [.a, .b, .c]
+
+    /// Свободный бег на улице в коридоре пульса: без отрезков, заканчивается вручную.
+    static func outdoor(low: Int = 125, high: Int = 140) -> TreadmillProgram {
+        TreadmillProgram(
+            id: "outdoor",
+            title: "Бег на улице",
+            subtitle: "Свободный бег в коридоре \(low)–\(high)",
+            steps: [
+                .single(Segment(id: "o1", name: "Бег", kind: .run, speed: 0, incline: 0,
+                                exit: ExitRule(), corridorLow: low, corridorHigh: high))
+            ]
+        )
+    }
 }

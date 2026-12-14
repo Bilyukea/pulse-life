@@ -17,6 +17,21 @@ struct StartView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Button {
+                        workout.start(program: .outdoor(), settings: settings, outdoor: true)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Бег на улице").font(.headline)
+                            Text("Коридор 125–140, темп, уклон, ускорения")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                } header: {
+                    Text("Улица")
+                }
                 Section("Дорожка") {
                     ForEach(state.programs) { program in
                         Button {
@@ -48,6 +63,15 @@ struct StartView: View {
                             Text("Задержка \(autoDelay) с")
                         }
                     }
+                }
+                Section {
+                    Stepper(value: $workout.window, in: RunMath.windowRange, step: 1) {
+                        Text("Окно \(workout.window) с")
+                    }
+                } header: {
+                    Text("Усреднение")
+                } footer: {
+                    Text("Темп, каденс и уклон показываются средними за это окно. Во время бега окно меняется колёсиком.")
                 }
                 if let err = workout.lastError {
                     Section {

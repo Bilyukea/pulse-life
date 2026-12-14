@@ -8,6 +8,11 @@ enum WatchImporter {
         WatchLink.shared.onReceive = { payload in
             Task { @MainActor in handle(payload) }
         }
+        // Итог тренировки с посекундной записью приходит файлом.
+        WatchLink.shared.onFile = { data, metadata in
+            let kind = metadata["kind"] as? String ?? "workout"
+            Task { @MainActor in handle(["kind": kind, "data": data]) }
+        }
         WatchLink.shared.activate()
     }
 
@@ -17,6 +22,10 @@ enum WatchImporter {
         let date = payload["date"] as? Date ?? Date()
 
         switch payload["kind"] as? String {
+        case "live":
+            LiveWorkoutStore.shared.apply(payload)
+            return
+
         case "water":
             guard let ml = payload["ml"] as? Double, !waterExists(uid, context) else { return }
             let entry = WaterEntry(milliliters: ml, date: date)

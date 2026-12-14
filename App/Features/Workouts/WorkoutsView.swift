@@ -35,17 +35,51 @@ struct WorkoutsView: View {
 private struct JournalList: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \WorkoutLog.start, order: .reverse) private var logs: [WorkoutLog]
+    @Query(sort: \ProgramRecord.sortIndex) private var programs: [ProgramRecord]
+    @ObservedObject private var live = LiveWorkoutStore.shared
 
     var body: some View {
         List {
+            if live.isActive() {
+                Section {
+                    NavigationLink {
+                        LiveWorkoutView()
+                    } label: {
+                        Label("Идёт тренировка: \(live.state?.segment ?? "часы на связи")",
+                              systemImage: "waveform.path.ecg")
+                    }
+                }
+            }
             Section {
                 NavigationLink {
                     StrengthSessionView()
                 } label: {
                     Label("Начать силовую", systemImage: "dumbbell.fill")
                 }
+                NavigationLink {
+                    LiveWorkoutView()
+                } label: {
+                    Label("Экран тренировки на часах", systemImage: "applewatch")
+                }
             } footer: {
-                Text("Тренировка на дорожке запускается на часах и попадает сюда сама.")
+                Text("Бег на дорожке и на улице запускается на часах и попадает сюда сам.")
+            }
+            if !programs.isEmpty {
+                Section("Перед стартом") {
+                    ForEach(programs) { record in
+                        if let program = record.program {
+                            NavigationLink {
+                                WorkoutBriefView(program: program)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(program.title)
+                                    Text("готовность, план и правила · ≈\(program.estimatedSeconds / 60) мин")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if logs.isEmpty {
                 Text("Пока нет тренировок.").foregroundStyle(.secondary)
