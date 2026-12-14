@@ -242,6 +242,40 @@ final class HealthKitService: ObservableObject {
         save(samples)
     }
 
+    // MARK: Давление
+
+    /// Давление записывается в «Здоровье» парой «верхнее + нижнее», пульс тонометра туда не пишем.
+    func saveBloodPressure(uid: String, date: Date, systolic: Double, diastolic: Double) {
+        guard isAvailable, systolic > 0, diastolic > 0 else { return }
+        let store = self.store
+        let systolicType = HKQuantityType(.bloodPressureSystolic)
+        let diastolicType = HKQuantityType(.bloodPressureDiastolic)
+        let metadata: [String: Any] = [Self.idKey: uid]
+        Task {
+            // Доступ к новому типу данных запрашивается при первой записи.
+            try? await store.requestAuthorization(toShare: [systolicType, diastolicType], read: [])
+            let unit = HKUnit.millimeterOfMercury()
+            let high = HKQuantitySample(type: systolicType, quantity: HKQuantity(unit: unit, doubleValue: systolic),
+                                        start: date, end: date, metadata: metadata)
+            let low = HKQuantitySample(type: diastolicType, quantity: HKQuantity(unit: unit, doubleValue: diastolic),
+                                       start: date, end: date, metadata: metadata)
+            let pair = HKCorrelation(type: HKCorrelationType(.bloodPressure), start: date, end: date,
+                                     objects: [high, low], metadata: metadata)
+            try? await store.save(pair)
+        }
+    }
+
+    /// Удаляет из «Здоровья» давление, записанное для этой записи приложения.
+    func deleteBloodPressure(uid: String) {
+        guard isAvailable else { return }
+        let predicate = HKQuery.predicateForObjects(withMetadataKey: Self.idKey, allowedValues: [uid])
+        let store = self.store
+        Task {
+            // Вместе с парой удаляются и входящие в неё значения.
+            _ = try? await store.deleteObjects(of: HKCorrelationType(.bloodPressure), predicate: predicate)
+        }
+    }
+
     // MARK: Пульс покоя
 
     /// Последнее значение пульса покоя за неделю и среднее за эту неделю.

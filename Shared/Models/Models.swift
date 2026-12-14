@@ -263,6 +263,37 @@ final class ScaleReading {
     }
 }
 
+/// Измерение давления: одиночный замер или среднее по серии (обычно три замера подряд).
+@Model
+final class PressureReading {
+    /// Идентификатор записи — по нему находятся образцы в «Здоровье».
+    var uid: String = UUID().uuidString
+    var date: Date = Date()
+    /// Верхнее и нижнее давление, мм рт. ст.
+    var systolic: Double = 0
+    var diastolic: Double = 0
+    /// Пульс, уд/мин.
+    var pulse: Double?
+    /// Сколько замеров усреднено; 1 — одиночный замер.
+    var samples: Int = 1
+    /// Исходные замеры серии: «128/82/64;126/80/63» (пульс может отсутствовать).
+    var details: String = ""
+    /// Откуда запись: "omron" — тонометр по Bluetooth, "manual" — введена вручную.
+    var sourceRaw: String = "omron"
+    /// Тонометр отметил нерегулярный пульс хотя бы в одном замере.
+    var irregularPulse: Bool = false
+
+    init(date: Date = Date(), systolic: Double, diastolic: Double, pulse: Double? = nil) {
+        self.date = date
+        self.systolic = systolic
+        self.diastolic = diastolic
+        self.pulse = pulse
+    }
+
+    /// «127/81»
+    var pressureText: String { "\(Int(systolic.rounded()))/\(Int(diastolic.rounded()))" }
+}
+
 // MARK: - Покупки
 
 enum FoodCategory: String, CaseIterable, Identifiable, Codable {

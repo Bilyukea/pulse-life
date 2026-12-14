@@ -301,6 +301,11 @@ struct BodyAnalytics: View {
             } label: {
                 Label("Тело и весы", systemImage: "scalemass")
             }
+            NavigationLink {
+                PressureView()
+            } label: {
+                Label("Давление", systemImage: "heart.text.square")
+            }
         } header: {
             Text("Тело")
         } footer: {

@@ -187,6 +187,11 @@ struct SettingsView: View {
                     } label: {
                         Label("Весы Mi Body Composition Scale 2", systemImage: "scalemass")
                     }
+                    NavigationLink {
+                        PressureView()
+                    } label: {
+                        Label("Тонометр Omron", systemImage: "heart.text.square")
+                    }
                 } header: {
                     Text("Устройства")
                 }

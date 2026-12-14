@@ -46,6 +46,12 @@ enum ExportService {
              number($0.leanKg), number($0.waterPercent), number($0.bmi)].joined(separator: ",")
         })
 
+        let pressure = (try? context.fetch(FetchDescriptor<PressureReading>(sortBy: [SortDescriptor(\.date)]))) ?? []
+        write("pressure.csv", "date,systolic,diastolic,pulse,samples,details,source", pressure.map {
+            [iso.string(from: $0.date), number($0.systolic), number($0.diastolic), number($0.pulse),
+             String($0.samples), field($0.details), $0.sourceRaw].joined(separator: ",")
+        })
+
         let body = (try? context.fetch(FetchDescriptor<BodyMeasurement>(sortBy: [SortDescriptor(\.date)]))) ?? []
         write("measurements.csv", "date,waist,hips,chest,arm,thigh", body.map {
             [iso.string(from: $0.date), number($0.waist), number($0.hips), number($0.chest),

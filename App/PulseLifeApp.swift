@@ -13,6 +13,7 @@ struct PulseLifeApp: App {
     init() {
         WatchImporter.start()
         ScaleImporter.start()
+        PressureImporter.start()
         NotificationService.reschedule()
     }
 
