@@ -265,6 +265,59 @@ final class HealthKitService: ObservableObject {
         }
     }
 
+    private var pressureReadRequested = false
+
+    /// Давление, которое записали в «Здоровье» другие приложения (OMRON connect), начиная с `since`,
+    /// от старых к новым. Пульс берётся из записи того же приложения с тем же временем.
+    func externalBloodPressure(since: Date) async -> [PressureSample] {
+        guard isAvailable else { return [] }
+        let store = self.store
+        let systolicType = HKQuantityType(.bloodPressureSystolic)
+        let diastolicType = HKQuantityType(.bloodPressureDiastolic)
+        let heartRateType = HKQuantityType(.heartRate)
+        if !pressureReadRequested {
+            pressureReadRequested = true
+            try? await store.requestAuthorization(toShare: [], read: [systolicType, diastolicType, heartRateType])
+        }
+        let predicate = HKQuery.predicateForSamples(withStart: since, end: nil)
+        let pairs: [HKCorrelation] = await withCheckedContinuation { continuation in
+            let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
+            let query = HKSampleQuery(sampleType: HKCorrelationType(.bloodPressure), predicate: predicate,
+                                      limit: HKObjectQueryNoLimit, sortDescriptors: [sort]) { _, result, _ in
+                continuation.resume(returning: (result as? [HKCorrelation]) ?? [])
+            }
+            store.execute(query)
+        }
+        guard !pairs.isEmpty else { return [] }
+        let pulses: [HKQuantitySample] = await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(sampleType: heartRateType, predicate: predicate,
+                                      limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, result, _ in
+                continuation.resume(returning: (result as? [HKQuantitySample]) ?? [])
+            }
+            store.execute(query)
+        }
+        let own = HKSource.default()
+        let mmHg = HKUnit.millimeterOfMercury()
+        let perMinute = HKUnit.count().unitDivided(by: .minute())
+        var result: [PressureSample] = []
+        for pair in pairs {
+            let source = pair.sourceRevision.source
+            guard source != own,
+                  let high = pair.objects(for: systolicType).first as? HKQuantitySample,
+                  let low = pair.objects(for: diastolicType).first as? HKQuantitySample else { continue }
+            let pulse = pulses.first {
+                $0.sourceRevision.source == source && abs($0.startDate.timeIntervalSince(pair.startDate)) < 2
+            }
+            var sample = PressureSample(date: pair.startDate, deviceDate: pair.startDate,
+                                        systolic: high.quantity.doubleValue(for: mmHg),
+                                        diastolic: low.quantity.doubleValue(for: mmHg),
+                                        pulse: pulse?.quantity.doubleValue(for: perMinute))
+            sample.fromHealth = true
+            result.append(sample)
+        }
+        return result
+    }
+
     /// Удаляет из «Здоровья» давление, записанное для этой записи приложения.
     func deleteBloodPressure(uid: String) {
         guard isAvailable else { return }

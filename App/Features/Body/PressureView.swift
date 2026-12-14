@@ -2,12 +2,16 @@ import SwiftUI
 import SwiftData
 import Charts
 
-/// Давление: серия из трёх замеров на тонометре Omron по Bluetooth, среднее и история.
+/// Давление: серия из трёх замеров на тонометре Omron, среднее и история.
+/// Замеры приходят из «Здоровья» (через OMRON connect) или напрямую по Bluetooth.
 struct PressureView: View {
     @Environment(\.modelContext) private var context
     @ObservedObject private var monitor = PressureMonitorService.shared
     @Query(sort: \PressureReading.date, order: .reverse) private var readings: [PressureReading]
+    @AppStorage(PressureSource.key) private var sourceRaw = PressureSource.health.rawValue
     @State private var showManual = false
+
+    private var viaHealth: Bool { sourceRaw == PressureSource.health.rawValue }
 
     var body: some View {
         List {
@@ -57,22 +61,30 @@ struct PressureView: View {
                     }
                     Button("Отменить серию", role: .destructive) { monitor.cancelSeries() }
                 } else {
+                    Picker("Источник замеров", selection: $sourceRaw) {
+                        Text("OMRON connect").tag(PressureSource.health.rawValue)
+                        Text("Bluetooth напрямую").tag(PressureSource.bluetooth.rawValue)
+                    }
                     Button {
-                        monitor.startSeries()
+                        monitor.startSeries(after: readings.first?.date)
                     } label: {
                         Label("Измерить давление (\(PressureMonitorService.seriesSize) замера)", systemImage: "heart.text.square")
                     }
-                    Button {
-                        monitor.isListening ? monitor.stop() : monitor.readMemory()
-                    } label: {
-                        Label(monitor.isListening ? "Остановить" : "Прочитать память тонометра",
-                              systemImage: "clock.arrow.circlepath")
+                    if !viaHealth {
+                        Button {
+                            monitor.isListening ? monitor.stop() : monitor.readMemory()
+                        } label: {
+                            Label(monitor.isListening ? "Остановить" : "Прочитать память тонометра",
+                                  systemImage: "clock.arrow.circlepath")
+                        }
                     }
                 }
             } header: {
-                Text(monitor.deviceName.map { "Тонометр \($0)" } ?? "Тонометр Omron")
+                Text("Тонометр Omron")
             } footer: {
-                Text("Нажмите «Измерить давление» и сделайте три замера кнопкой START на тонометре с паузой в минуту — после каждого тонометр сам передаёт результат, приложение сохранит среднее. Запустить замер с телефона нельзя: тонометр начинает накачку только по своей кнопке. Первый раз: удерживайте на тонометре кнопку Bluetooth, пока не замигает «P», и подтвердите создание пары. Если на телефоне открыт OMRON connect, закройте его — иначе замеры заберёт он.")
+                Text(viaHealth
+                     ? "Для M2+ Connect (HEM-7188T1): тонометр шифрует обмен, поэтому замеры идут через OMRON connect. Один раз включите в OMRON connect передачу данных в «Здоровье» и разрешите Pulse Life читать давление и пульс. Дальше: «Измерить давление», три замера кнопкой START с паузой в минуту, затем откройте OMRON connect, дождитесь синхронизации и вернитесь сюда. Приложение возьмёт новые замеры за последние 15 минут и сохранит среднее. Запустить замер с телефона нельзя: накачка начинается только кнопкой на тонометре."
+                     : "Для моделей Omron со стандартным профилем Bluetooth. Нажмите «Измерить давление» и сделайте три замера кнопкой START с паузой в минуту — после каждого тонометр сам передаёт результат, приложение сохранит среднее. Первый раз: удерживайте на тонометре кнопку Bluetooth, пока не замигает «P», и подтвердите создание пары. Если открыт OMRON connect, закройте его — иначе замеры заберёт он.")
             }
 
             if let last = readings.first {

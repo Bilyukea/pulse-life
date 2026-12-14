@@ -34,7 +34,7 @@ targets:
           - UIInterfaceOrientationPortrait
         UIBackgroundModes:
           - remote-notification
-        NSHealthShareUsageDescription: Приложение читает вес, состав тела, активность, сон и тренировки, чтобы показывать баланс дня, сон и графики.
+        NSHealthShareUsageDescription: Приложение читает вес, состав тела, активность, сон, тренировки и давление с тонометра, чтобы показывать баланс дня, сон и графики.
         NSHealthUpdateUsageDescription: Приложение записывает в Здоровье еду, воду, кофеин, тренировки, взвешивания с весов и давление с тонометра.
         NSCameraUsageDescription: Камера нужна для сканирования штрихкодов, этикеток и чеков.
         NSBluetoothAlwaysUsageDescription: Bluetooth нужен, чтобы получать вес и состав тела с весов Xiaomi и давление с тонометра Omron напрямую.

@@ -15,6 +15,8 @@ struct PressureSample: Identifiable {
     var irregularPulse = false
     /// Тонометр отметил движение во время замера.
     var bodyMovement = false
+    /// Замер взят из «Здоровья» (его записал туда OMRON connect), а не получен по Bluetooth напрямую.
+    var fromHealth = false
 
     var text: String {
         let pressure = "\(Int(systolic.rounded()))/\(Int(diastolic.rounded()))"
@@ -57,7 +59,22 @@ struct PressureAverage {
     }
 }
 
-/// Тонометр Omron по Bluetooth: стандартный профиль Blood Pressure (сервис 0x1810).
+/// Откуда приходят замеры серии.
+enum PressureSource: String {
+    /// Из «Здоровья»: тонометр синхронизируется с OMRON connect, а тот пишет давление в «Здоровье».
+    /// Единственный путь для моделей с шифрованным обменом (M2+ Connect, HEM-7188T1).
+    case health
+    /// Напрямую по Bluetooth, стандартный профиль Blood Pressure.
+    case bluetooth
+
+    static let key = "pressure.source"
+    static var current: PressureSource {
+        PressureSource(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .health
+    }
+}
+
+/// Тонометр Omron. Два источника замеров (см. `PressureSource`); напрямую по Bluetooth —
+/// стандартный профиль Blood Pressure (сервис 0x1810).
 /// Тонометр сам включает Bluetooth после замера, отдаёт результат (характеристика 0x2A35, indicate)
 /// и отключается. Запустить замер по Bluetooth нельзя: в профиле нет такой команды, накачка
 /// начинается только кнопкой START на тонометре.
@@ -102,17 +119,39 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
     private var quietToken = 0
     private var seriesStart: Date?
     private var lastBatchAt = Date.distantPast
+    private var activeSource = PressureSource.health
+    /// Замеры старше этой границы в серию не берутся.
+    private var windowStart = Date.distantPast
+    private var pollTimer: Timer?
+    private var isPolling = false
+    /// Замеры из «Здоровья», убранные из серии вручную, — чтобы следующий опрос не вернул их обратно.
+    private var dismissed: Set<Date> = []
 
     // MARK: - Управление
 
-    /// Начать серию из трёх замеров.
-    func startSeries() {
+    /// Начать серию из трёх замеров. `lastSaved` — время последнего сохранённого измерения:
+    /// замеры не новее него в серию из «Здоровья» не попадают.
+    func startSeries(after lastSaved: Date? = nil) {
+        let now = Date()
         series = []
+        dismissed = []
         lastAverage = nil
         nextMeasurementAt = nil
-        seriesStart = Date()
+        seriesStart = now
+        activeSource = PressureSource.current
         isSeriesActive = true
-        listen()
+        if activeSource == .health {
+            // Берём и замеры, сделанные за четверть часа до нажатия кнопки.
+            var from = now.addingTimeInterval(-15 * 60)
+            if let lastSaved, lastSaved >= from { from = lastSaved.addingTimeInterval(1) }
+            windowStart = from
+            isListening = true
+            status = prompt
+            startPolling()
+        } else {
+            windowStart = now.addingTimeInterval(-120)
+            listen()
+        }
     }
 
     /// Усреднить то, что уже измерено, не дожидаясь всех трёх замеров.
@@ -158,13 +197,47 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
     }
 
     func removeFromSeries(_ id: UUID) {
+        if let date = series.first(where: { $0.id == id })?.deviceDate { dismissed.insert(date) }
         series.removeAll { $0.id == id }
         if series.isEmpty { nextMeasurementAt = nil }
         if isSeriesActive { status = prompt }
     }
 
     private var prompt: String {
-        "Замер \(min(series.count + 1, Self.seriesSize)) из \(Self.seriesSize): нажмите START на тонометре"
+        guard activeSource == .health else {
+            return "Замер \(min(series.count + 1, Self.seriesSize)) из \(Self.seriesSize): нажмите START на тонометре"
+        }
+        return series.isEmpty
+            ? "Сделайте \(Self.seriesSize) замера с паузой в минуту, затем откройте OMRON connect — он передаст их в «Здоровье»"
+            : "Получено \(series.count) из \(Self.seriesSize). Сделайте следующий замер и снова откройте OMRON connect"
+    }
+
+    // MARK: - Замеры из «Здоровья»
+
+    private func startPolling() {
+        pollTimer?.invalidate()
+        pollHealth()
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            self?.pollHealth()
+        }
+    }
+
+    /// Забирает из «Здоровья» замеры других приложений, появившиеся в окне серии.
+    private func pollHealth() {
+        guard isSeriesActive, activeSource == .health, !isPolling else { return }
+        isPolling = true
+        let from = windowStart
+        Task { @MainActor [weak self] in
+            let found = await HealthKitService.shared.externalBloodPressure(since: from)
+            guard let self else { return }
+            self.isPolling = false
+            guard self.isSeriesActive, self.activeSource == .health else { return }
+            let fresh = found.filter { sample in
+                guard let date = sample.deviceDate, !self.dismissed.contains(date) else { return false }
+                return !self.series.contains { $0.deviceDate == date }
+            }
+            if !fresh.isEmpty { self.accept(fresh) }
+        }
     }
 
     private func listen() {
@@ -193,6 +266,8 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
 
     private func stopListening() {
         isListening = false
+        pollTimer?.invalidate()
+        pollTimer = nil
         central?.stopScan()
         connectionToken += 1
         if let peripheral {
@@ -356,8 +431,8 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
     /// Раскладывает полученные записи: свежие — в серию, остальные — в историю как одиночные замеры.
     private func accept(_ records: [PressureSample]) {
         var stored = records
-        if isSeriesActive, let start = seriesStart {
-            let from = start.addingTimeInterval(-120)
+        if isSeriesActive, seriesStart != nil {
+            let from = windowStart
             let to = Date().addingTimeInterval(120)
             var fresh = records.filter { record in
                 guard let date = record.deviceDate else { return false }
@@ -380,9 +455,11 @@ final class PressureMonitorService: NSObject, ObservableObject, CBCentralManager
             }
             if series.count >= Self.seriesSize {
                 finishSeries()
-            } else {
+            } else if activeSource == .bluetooth {
                 nextMeasurementAt = Date().addingTimeInterval(Self.restSeconds)
                 status = "Замер \(series.count) из \(Self.seriesSize) получен. Посидите спокойно минуту и нажмите START ещё раз"
+            } else {
+                status = prompt
             }
         } else {
             status = "Из памяти тонометра получено замеров: \(records.count)"
@@ -493,9 +570,12 @@ enum PressureImporter {
         reading.samples = average.count
         reading.details = average.details
         reading.irregularPulse = average.irregularPulse
-        reading.sourceRaw = samples.allSatisfy { $0.deviceDate == nil } ? "manual" : "omron"
+        let fromHealth = samples.contains { $0.fromHealth }
+        reading.sourceRaw = fromHealth ? "health" : (samples.allSatisfy({ $0.deviceDate == nil }) ? "manual" : "omron")
         context.insert(reading)
         try? context.save()
+        // Замеры из «Здоровья» там уже лежат — среднее поверх них не пишем, чтобы не было лишней записи.
+        guard !fromHealth else { return }
         HealthKitService.shared.saveBloodPressure(uid: reading.uid, date: reading.date,
                                                   systolic: reading.systolic, diastolic: reading.diastolic)
     }

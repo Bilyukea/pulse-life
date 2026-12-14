@@ -278,7 +278,8 @@ final class PressureReading {
     var samples: Int = 1
     /// Исходные замеры серии: «128/82/64;126/80/63» (пульс может отсутствовать).
     var details: String = ""
-    /// Откуда запись: "omron" — тонометр по Bluetooth, "manual" — введена вручную.
+    /// Откуда запись: "health" — из «Здоровья» (OMRON connect), "omron" — тонометр по Bluetooth,
+    /// "manual" — введена вручную.
     var sourceRaw: String = "omron"
     /// Тонометр отметил нерегулярный пульс хотя бы в одном замере.
     var irregularPulse: Bool = false
