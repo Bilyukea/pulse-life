@@ -70,6 +70,21 @@ enum Prefs {
     /// По умолчанию включено.
     static var convertsToBase: Bool { UserDefaults.standard.object(forKey: convertToBase) as? Bool ?? true }
 
+    // Машина: журнал поездок
+    /// Через сколько минут без оборотов двигателя и без связи поездка считается законченной.
+    static let carEndMinutes = "car.endMinutes"
+    /// Поездки короче этого расстояния (метры) в журнал не попадают.
+    static let carMinDistance = "car.minDistance"
+    /// Сколько дней хранить посекундные данные адаптера.
+    static let carRawDays = "car.rawDays"
+    /// Выключенные параметры OBD2 — коды через запятую («2F,1F»).
+    static let carDisabledPids = "car.disabledPids"
+    /// Параметры, которые поддерживает машина, — номера через запятую (из ответа на 01 00).
+    static let carSupportedPids = "car.supportedPids"
+    static let defaultCarEndMinutes = 3
+    static let defaultCarMinDistance = 200
+    static let defaultCarRawDays = 90
+
     private static var defaults: UserDefaults { .standard }
 
     static func int(_ key: String, _ fallback: Int) -> Int {

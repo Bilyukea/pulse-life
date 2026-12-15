@@ -170,6 +170,21 @@ struct AddShoppingItemIntent: AppIntent {
     }
 }
 
+/// Запасной запуск записи поездки: автоматизация «при подключении к Bluetooth машины» в «Командах».
+struct StartTripIntent: AppIntent {
+    static let title: LocalizedStringResource = "Начать поездку"
+    static let description = IntentDescription("Pulse Life подключается к адаптеру OBD2 и начинает запись поездки, как только заведён двигатель.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard OBDLink.hasSavedAdapter else {
+            return .result(dialog: "Адаптер OBD2 не выбран: Настройки → Машина.")
+        }
+        TripRecorder.shared.arm(manual: true)
+        return .result(dialog: "Жду запуска двигателя.")
+    }
+}
+
 struct PulseLifeShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -205,5 +220,13 @@ struct PulseLifeShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Список покупок",
             systemImageName: "cart.badge.plus")
+        AppShortcut(
+            intent: StartTripIntent(),
+            phrases: [
+                "Начни поездку в \(.applicationName)",
+                "Запиши поездку в \(.applicationName)",
+            ],
+            shortTitle: "Поездка",
+            systemImageName: "car.fill")
     }
 }

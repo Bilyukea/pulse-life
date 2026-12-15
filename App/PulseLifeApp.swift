@@ -14,6 +14,7 @@ struct PulseLifeApp: App {
         WatchImporter.start()
         ScaleImporter.start()
         PressureImporter.start()
+        TripRecorder.shared.start()
         NotificationService.reschedule()
     }
 
@@ -48,6 +49,7 @@ struct RootView: View {
                 WatchImporter.importPendingWater()
                 SnapshotService.refresh()
                 ReceiptsService.shared.syncIfNeeded()
+                TripRecorder.shared.appBecameActive()
             }
         }
     }

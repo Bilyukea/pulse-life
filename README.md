@@ -9,6 +9,8 @@
 - `WatchApp/` — приложение часов
 - `App/Services/OmronSecureLink.swift` — прямое сопряжение с тонометром Omron M2+ Connect (HEM-7188T1);
   протокол перенесён из eigger/hass-omron (MIT)
+- `App/Services/Car/` — журнал поездок: связь с адаптером OBD2 (ELM327, Bluetooth LE), запись поездки;
+  экраны — `App/Features/Car/` (Настройки → Машина)
 - `project.yml` — описание проекта для XcodeGen (`.xcodeproj` в git не хранится)
 - `codemagic.yaml` — сборки: `check` (компиляция), `testflight`
 

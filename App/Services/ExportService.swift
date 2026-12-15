@@ -79,6 +79,20 @@ enum ExportService {
             [iso.string(from: $0.start), $0.kindRaw, field($0.title), number($0.duration / 60),
              number($0.avgHR), number($0.maxHR)].joined(separator: ",")
         })
+
+        let trips = (try? context.fetch(FetchDescriptor<Trip>(sortBy: [SortDescriptor(\.start)]))) ?? []
+        let tripRows: [String] = trips.map { trip in
+            let obdKm: Double? = trip.distanceOBD.map { $0 / 1000 }
+            let gpsKm: Double? = trip.distanceGPS.map { $0 / 1000 }
+            let places: [String] = [iso.string(from: trip.start), iso.string(from: trip.end),
+                                    field(trip.startPlace), field(trip.endPlace)]
+            let figures: [String] = [number(trip.distanceKm), number(obdKm), number(gpsKm),
+                                     number(trip.duration / 60), number(trip.avgSpeed), number(trip.maxSpeed),
+                                     number(trip.fuelLiters), number(trip.litersPer100),
+                                     number(trip.odometerStart), number(trip.odometerEnd)]
+            return (places + figures + [field(trip.note)]).joined(separator: ",")
+        }
+        write("trips.csv", "start,end,from,to,distance_km,obd_km,gps_km,duration_min,avg_kmh,max_kmh,fuel_l,l_per_100km,odometer_start,odometer_end,note", tripRows)
         return files
     }
 }

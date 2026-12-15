@@ -197,6 +197,23 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        TripsView()
+                    } label: {
+                        Label("Журнал поездок", systemImage: "road.lanes")
+                    }
+                    NavigationLink {
+                        CarView()
+                    } label: {
+                        Label("Адаптер OBD2 и запись поездок", systemImage: "car")
+                    }
+                } header: {
+                    Text("Машина")
+                } footer: {
+                    Text("Журнал пробегов ведётся сам: адаптер OBD2 по Bluetooth даёт скорость и обороты, телефон — маршрут.")
+                }
+
+                Section {
                     LabeledContent("Справочник КБЖУ", value: "\(ReferenceFoods.all.count) продуктов")
                     Toggle("Искать ещё и в USDA", isOn: $usdaEnabled)
                     if usdaEnabled {
