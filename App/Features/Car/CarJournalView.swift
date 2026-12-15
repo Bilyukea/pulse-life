@@ -124,6 +124,11 @@ struct CarJournalView: View {
     @ViewBuilder
     private var statusSection: some View {
         Section {
+            NavigationLink {
+                CarMonitorView()
+            } label: {
+                Label("Приборы и живая карта", systemImage: "gauge.with.dots.needle.67percent")
+            }
             HStack {
                 Image(systemName: service.isRecording ? "record.circle.fill" : "car")
                     .foregroundStyle(service.isRecording ? Color.red : Color.secondary)
@@ -210,9 +215,14 @@ struct CarJournalView: View {
         let totalKm = first.distanceKm + second.distanceKm
         let shift = second.start.timeIntervalSince(first.start)
         first.track = CarTripService.thin(
-            first.track + second.track.map { TripPoint(t: $0.t + shift, lat: $0.lat, lon: $0.lon) }, limit: 1500)
+            first.track + second.track.map { TripPoint(t: $0.t + shift, lat: $0.lat, lon: $0.lon, kmh: $0.kmh) }, limit: 3000)
         first.speeds = CarTripService.thin(
             first.speeds + second.speeds.map { TripSpeedSample(t: $0.t + shift, kmh: $0.kmh) }, limit: 1200)
+        first.samples = CarTripService.thin(
+            first.samples + second.samples.map {
+                TripSample(t: $0.t + shift, kmh: $0.kmh, rpm: $0.rpm, lph: $0.lph, alt: $0.alt)
+            }, limit: 3600)
+        first.gpsOnly = first.gpsOnly && second.gpsOnly
         first.distanceObdKm += second.distanceObdKm
         first.distanceGpsKm += second.distanceGpsKm
         if first.fuelLiters != nil || second.fuelLiters != nil {

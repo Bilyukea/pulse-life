@@ -12,24 +12,18 @@ struct CarTripDetailView: View {
 
     private var correction: Double { fuelFactor > 0 ? fuelFactor : 1 }
 
-    private var coordinates: [CLLocationCoordinate2D] {
-        trip.track.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
-    }
-
     var body: some View {
-        let route = coordinates
         let speeds = trip.speeds
         List {
-            if route.count >= 2 {
-                Section {
-                    Map(initialPosition: .automatic) {
-                        MapPolyline(coordinates: route)
-                            .stroke(.red, lineWidth: 4)
-                        Marker("Старт", systemImage: "flag", coordinate: route[0]).tint(.green)
-                        Marker("Финиш", systemImage: "flag.checkered", coordinate: route[route.count - 1]).tint(.red)
-                    }
-                    .frame(height: 260)
-                    .listRowInsets(EdgeInsets())
+            Section {
+                TripReplayView(trip: trip)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+                if trip.track.count >= 2 {
+                    NavigationLink("Карта во весь экран") { TripReplayScreen(trip: trip) }
+                }
+            } footer: {
+                if trip.gpsOnly {
+                    Text("Поездка записана по GPS, без адаптера: обороты и расход не записывались.")
                 }
             }
 

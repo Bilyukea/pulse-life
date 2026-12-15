@@ -7,6 +7,23 @@ struct TripPoint: Codable, Hashable {
     var t: Double
     var lat: Double
     var lon: Double
+    /// Скорость в этой точке, км/ч (адаптер или GPS); nil — не записана (поездки до версии 0.8.1).
+    var kmh: Double? = nil
+}
+
+/// Посекундный отсчёт параметров движения для журнала и ползунка на карте.
+struct TripSample: Codable, Hashable, Identifiable {
+    /// Секунды от начала поездки.
+    var t: Double
+    /// Скорость, км/ч (адаптер, иначе GPS).
+    var kmh: Double?
+    /// Обороты двигателя, об/мин.
+    var rpm: Double?
+    /// Мгновенный расход топлива, л/ч (оценка по расходу воздуха).
+    var lph: Double?
+    /// Высота над уровнем моря, м (GPS).
+    var alt: Double?
+    var id: Double { t }
 }
 
 /// Отсчёт скорости для графика.
@@ -50,6 +67,10 @@ final class CarTrip {
     var trackData: Data = Data()
     /// Посекундная скорость (прорежённая): [TripSpeedSample] в JSON. Очищается через 90 дней.
     var speedData: Data = Data()
+    /// Журнал параметров движения: [TripSample] в JSON. Очищается через 90 дней.
+    var samplesData: Data = Data()
+    /// Поездка записана вручную по GPS (без адаптера).
+    var gpsOnly: Bool = false
 
     init(start: Date = Date(), end: Date = Date()) {
         self.start = start
@@ -60,6 +81,14 @@ final class CarTrip {
         get { (try? JSONDecoder().decode([TripPoint].self, from: trackData)) ?? [] }
         set { trackData = (try? JSONEncoder().encode(newValue)) ?? Data() }
     }
+
+    var samples: [TripSample] {
+        get { (try? JSONDecoder().decode([TripSample].self, from: samplesData)) ?? [] }
+        set { samplesData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+
+    /// Трек без дребезга позиционирования — для карты.
+    var cleanTrack: [TripPoint] { TrackCleaner.clean(track) }
 
     var speeds: [TripSpeedSample] {
         get { (try? JSONDecoder().decode([TripSpeedSample].self, from: speedData)) ?? [] }
