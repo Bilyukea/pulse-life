@@ -192,6 +192,11 @@ struct SettingsView: View {
                     } label: {
                         Label("Тонометр Omron", systemImage: "heart.text.square")
                     }
+                    NavigationLink {
+                        CarJournalView()
+                    } label: {
+                        Label("Машина: журнал пробегов (OBD2)", systemImage: "car")
+                    }
                 } header: {
                     Text("Устройства")
                 }

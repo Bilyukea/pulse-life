@@ -170,6 +170,24 @@ struct AddShoppingItemIntent: AppIntent {
     }
 }
 
+/// Для автоматизации «при подключении к Bluetooth машины»: будит журнал пробегов.
+struct StartCarTripIntent: AppIntent {
+    static let title: LocalizedStringResource = "Начать поездку"
+    static let description = IntentDescription("Будит журнал пробегов Pulse Life: приложение соединяется с адаптером OBD2 и начинает запись, когда работает двигатель.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard CarPrefs.isEnabled, OBDLink.savedAdapterID != nil else {
+            return .result(dialog: "Журнал пробегов не настроен: включите его и сопрягите адаптер в Pulse Life.")
+        }
+        CarTripService.shared.wake()
+        // Даём адаптеру несколько секунд на соединение, пока система не усыпила приложение.
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        let status = CarTripService.shared.status
+        return .result(dialog: "\(status)")
+    }
+}
+
 struct PulseLifeShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -205,5 +223,13 @@ struct PulseLifeShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Список покупок",
             systemImageName: "cart.badge.plus")
+        AppShortcut(
+            intent: StartCarTripIntent(),
+            phrases: [
+                "Начни поездку в \(.applicationName)",
+                "Запиши поездку в \(.applicationName)",
+            ],
+            shortTitle: "Поездка",
+            systemImageName: "car.fill")
     }
 }

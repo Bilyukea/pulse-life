@@ -79,6 +79,11 @@ enum ExportService {
             [iso.string(from: $0.start), $0.kindRaw, field($0.title), number($0.duration / 60),
              number($0.avgHR), number($0.maxHR)].joined(separator: ",")
         })
+
+        let trips = (try? context.fetch(FetchDescriptor<CarTrip>(sortBy: [SortDescriptor(\.start)]))) ?? []
+        if !trips.isEmpty, let url = CarExport.makeCSV(trips, correction: CarPrefs.fuelCorrection) {
+            files.append(url)
+        }
         return files
     }
 }

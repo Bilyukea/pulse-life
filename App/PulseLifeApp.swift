@@ -14,6 +14,8 @@ struct PulseLifeApp: App {
         WatchImporter.start()
         ScaleImporter.start()
         PressureImporter.start()
+        // Журнал пробегов: ждём адаптер OBD2 в фоне (если он сопряжён и журнал включён).
+        CarTripService.shared.activate()
         NotificationService.reschedule()
     }
 
@@ -48,6 +50,7 @@ struct RootView: View {
                 WatchImporter.importPendingWater()
                 SnapshotService.refresh()
                 ReceiptsService.shared.syncIfNeeded()
+                CarTripService.shared.wake()
             }
         }
     }
