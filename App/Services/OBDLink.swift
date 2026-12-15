@@ -1,11 +1,16 @@
 import Foundation
 import CoreBluetooth
+import UIKit
 
 /// Адаптер, найденный при поиске.
 struct OBDAdapterCandidate: Identifiable, Hashable {
     let id: UUID
     var name: String
     var rssi: Int
+    /// Устройство объявляет, что принимает подключения; nil — не сообщает.
+    var connectable: Bool?
+    /// Сервисы из рекламного пакета.
+    var services: [String] = []
 }
 
 /// Связь с адаптером OBD2 (ELM327) по Bluetooth LE: поиск, сопряжение, очередь команд.
@@ -37,6 +42,8 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
     @Published private(set) var isScanning = false
     /// Версия адаптера из ответа на сброс («ELM327 v1.5»).
     @Published private(set) var adapterVersion = ""
+    /// Журнал связи: последние шаги подключения и ответы адаптера (для диагностики).
+    @Published private(set) var log: [String] = []
 
     /// Адаптер настроен и готов к запросам.
     var onReady: (() -> Void)?
@@ -63,6 +70,9 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
     /// Держать соединение с сохранённым адаптером.
     private var wantsLink = false
     private var wantsScan = false
+    /// Ищем сохранённый адаптер в эфире, чтобы подключиться к свежему объекту устройства.
+    private var huntingSaved = false
+    private var connectSerial = 0
 
     // Очередь команд: адаптер отвечает на одну команду за раз, конец ответа — символ «>».
     private struct Command {
@@ -77,6 +87,45 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
 
     var isReady: Bool { state == .ready }
 
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    /// Записать шаг в журнал связи.
+    func note(_ text: String) {
+        log.insert("\(Self.clock.string(from: Date()))  \(text)", at: 0)
+        if log.count > 60 { log.removeLast(log.count - 60) }
+    }
+
+    private static func describe(_ state: CBPeripheralState) -> String {
+        switch state {
+        case .connected: return "подключён"
+        case .connecting: return "подключается"
+        case .disconnecting: return "отключается"
+        default: return "не подключён"
+        }
+    }
+
+    private static func describe(_ properties: CBCharacteristicProperties) -> String {
+        var parts: [String] = []
+        if properties.contains(.read) { parts.append("read") }
+        if properties.contains(.write) { parts.append("write") }
+        if properties.contains(.writeWithoutResponse) { parts.append("writeNR") }
+        if properties.contains(.notify) { parts.append("notify") }
+        if properties.contains(.indicate) { parts.append("indicate") }
+        return parts.joined(separator: ",")
+    }
+
+    /// Ответ адаптера одной строкой для журнала.
+    private static func short(_ response: String?) -> String {
+        guard let response else { return "нет ответа" }
+        let text = response.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? "пусто" : String(text.prefix(60))
+    }
+
     // MARK: - Управление
 
     /// Включить связь с сохранённым адаптером (вызывается при запуске приложения и после сопряжения).
@@ -90,6 +139,8 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
     /// Выключить связь: соединение разрывается, приложение перестаёт ждать адаптер.
     func deactivate() {
         wantsLink = false
+        huntingSaved = false
+        connectSerial += 1
         if let peripheral { central?.cancelPeripheralConnection(peripheral) }
         failAll()
         writeCharacteristic = nil
@@ -108,8 +159,26 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
 
     func stopScan() {
         wantsScan = false
-        central?.stopScan()
         isScanning = false
+        if !huntingSaved { central?.stopScan() }
+    }
+
+    /// Разорвать текущую попытку и подключиться заново (кнопка в настройках).
+    func reconnect() {
+        guard Self.savedAdapterID != nil else { return }
+        note("Переподключение вручную")
+        let wasLinked = state == .ready || state == .preparing
+        if let peripheral { central?.cancelPeripheralConnection(peripheral) }
+        failAll()
+        writeCharacteristic = nil
+        notifyCharacteristic = nil
+        bluetoothProblem = nil
+        state = .waiting
+        wantsLink = true
+        if wasLinked { onDisconnect?() }
+        ensureCentral()
+        guard central?.state == .poweredOn else { return }
+        huntSaved()
     }
 
     /// Запомнить выбранный адаптер и соединиться с ним.
@@ -121,6 +190,8 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
         UserDefaults.standard.set(candidate.id.uuidString, forKey: Self.adapterIDKey)
         UserDefaults.standard.set(candidate.name, forKey: Self.adapterNameKey)
         peripheral = seen[candidate.id]
+        note("Сопряжение: \(candidate.name), сигнал \(candidate.rssi) дБм"
+             + (candidate.connectable == false ? ", устройство сообщает, что подключений не принимает" : ""))
         activate()
     }
 
@@ -143,6 +214,45 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
     private func scan() {
         central?.scanForPeripherals(withServices: nil, options: nil)
         isScanning = true
+        note("Поиск устройств")
+    }
+
+    /// Адаптер не ответил на запрос подключения: ищем его в эфире и подключаемся к тому,
+    /// что нашли. Помогает, когда система держит устаревшую запись об устройстве.
+    private func huntSaved() {
+        guard let central, central.state == .poweredOn else { return }
+        if let peripheral, peripheral.state != .disconnected {
+            central.cancelPeripheralConnection(peripheral)
+        }
+        huntingSaved = true
+        connectSerial += 1
+        central.scanForPeripherals(withServices: nil, options: nil)
+        note("Ищу адаптер в эфире…")
+        let serial = connectSerial
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self, self.huntingSaved, self.connectSerial == serial else { return }
+            self.huntingSaved = false
+            if !self.wantsScan { central.stopScan() }
+            self.note("Адаптер в эфире не найден за 15 с. Включено ли зажигание? Не подключено ли к нему другое приложение или телефон?")
+            // Остаётся постоянный запрос на подключение — сработает, когда адаптер появится.
+            self.requestConnect()
+        }
+    }
+
+    /// Запрос на подключение с проверкой: если за 12 с при открытом приложении ответа нет — ищем заново.
+    private func requestConnect() {
+        guard let central, let peripheral else { return }
+        state = .waiting
+        connectSerial += 1
+        let serial = connectSerial
+        central.connect(peripheral, options: nil)
+        note("Запрос на подключение отправлен")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+            guard let self, self.connectSerial == serial, self.wantsLink, self.state == .waiting,
+                  !self.huntingSaved, UIApplication.shared.applicationState == .active else { return }
+            self.note("Адаптер не ответил на подключение за 12 с")
+            self.huntSaved()
+        }
     }
 
     private func connectSaved() {
@@ -151,12 +261,15 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
             peripheral = central.retrievePeripherals(withIdentifiers: [id]).first
         }
         guard let peripheral else {
-            // Система не помнит такой адаптер — нужно сопрячь заново.
-            state = .off
-            bluetoothProblem = "Адаптер не найден — выполните сопряжение заново"
+            // Система не помнит такой адаптер — найдём его в эфире.
+            note("Система не помнит адаптер — ищу в эфире")
+            state = .waiting
+            huntSaved()
             return
         }
         peripheral.delegate = self
+        guard !huntingSaved else { return }
+        note("Адаптер: \(Self.describe(peripheral.state))")
         switch peripheral.state {
         case .connected:
             // Уже настроенное соединение не трогаем.
@@ -165,8 +278,7 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
             state = .waiting
         default:
             // Запрос без срока давности: сработает, когда адаптер появится в эфире, в том числе в фоне.
-            state = .waiting
-            central.connect(peripheral, options: nil)
+            requestConnect()
         }
     }
 
@@ -175,7 +287,16 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
         writeCharacteristic = nil
         notifyCharacteristic = nil
         pendingServices = 0
+        note("Ищу сервисы адаптера")
         peripheral.discoverServices(nil)
+        // Если адаптер так и не раскрыл сервисы — переподключаемся.
+        let serial = connectSerial
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self, self.connectSerial == serial, self.state == .preparing,
+                  self.notifyCharacteristic == nil else { return }
+            self.note("Сервисы за 15 с не получены — разрываю соединение")
+            self.central?.cancelPeripheralConnection(peripheral)
+        }
     }
 
     // MARK: - Команды
@@ -243,8 +364,11 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
 
     /// Настройка адаптера после соединения: сброс, без эха, без пробелов и заголовков, автовыбор протокола.
     private func prepareAdapter() {
+        note("Настраиваю адаптер (ATZ…)")
         send("ATZ", timeout: 5) { [weak self] response in
-            guard let self, let response else { return }
+            guard let self else { return }
+            self.note("ATZ → \(Self.short(response))")
+            guard let response else { return }
             let lines = OBDMath.clean(response).components(separatedBy: "\n")
             if let line = lines.first(where: { $0.contains("ELM") }) {
                 self.adapterVersion = line
@@ -252,6 +376,7 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
         }
         sendSequence(["ATE0", "ATL0", "ATS0", "ATH0", "ATSP0"]) { [weak self] responses in
             guard let self, self.state == .preparing, self.writeCharacteristic != nil else { return }
+            self.note("ATE0/ATL0/ATS0/ATH0/ATSP0 → " + responses.map { Self.short($0) }.joined(separator: " | "))
             // Адаптер ни на что не ответил — это не ELM327 или не та характеристика.
             if responses.allSatisfy({ $0 == nil }) {
                 self.bluetoothProblem = "Адаптер не отвечает на команды"
@@ -260,6 +385,7 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
             }
             self.bluetoothProblem = nil
             self.state = .ready
+            self.note("Адаптер готов")
             self.onReady?()
         }
     }
@@ -269,6 +395,7 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         switch central.state {
         case .poweredOn:
+            note("Bluetooth включён")
             bluetoothProblem = nil
             if wantsScan { scan() }
             connectSaved()
@@ -292,14 +419,30 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
         peripheral = match
         match.delegate = self
         wantsLink = true
+        note("Система восстановила связь с адаптером в фоне")
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        if huntingSaved, peripheral.identifier == Self.savedAdapterID {
+            huntingSaved = false
+            if !wantsScan { central.stopScan() }
+            let connectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue
+            note("Адаптер найден в эфире, сигнал \(RSSI.intValue) дБм"
+                 + (connectable == false ? ", но сообщает, что подключений не принимает" : ""))
+            self.peripheral = peripheral
+            peripheral.delegate = self
+            requestConnect()
+            return
+        }
+        guard wantsScan else { return }
         let advertised = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         guard let name = advertised ?? peripheral.name, !name.isEmpty else { return }
         seen[peripheral.identifier] = peripheral
-        let candidate = OBDAdapterCandidate(id: peripheral.identifier, name: name, rssi: RSSI.intValue)
+        let services = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []).map(\.uuidString)
+        let connectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue
+        let candidate = OBDAdapterCandidate(id: peripheral.identifier, name: name, rssi: RSSI.intValue,
+                                            connectable: connectable, services: services)
         if let index = found.firstIndex(where: { $0.id == candidate.id }) {
             // Уровень сигнала обновляем редко, чтобы список не дёргался.
             if abs(found[index].rssi - candidate.rssi) > 8 || found[index].name != name {
@@ -322,17 +465,21 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
         guard peripheral.identifier == Self.savedAdapterID else { return }
         self.peripheral = peripheral
         peripheral.delegate = self
+        huntingSaved = false
+        note("Подключено")
         beginDiscovery(peripheral)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         guard peripheral.identifier == Self.savedAdapterID else { return }
+        note("Подключение не удалось: \(error?.localizedDescription ?? "без описания")")
         linkDropped()
         connectSaved()
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         guard peripheral.identifier == Self.savedAdapterID else { return }
+        note("Отключено" + (error.map { ": \($0.localizedDescription)" } ?? ""))
         linkDropped()
         connectSaved()
     }
@@ -350,6 +497,8 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard peripheral === self.peripheral else { return }
+        note("Сервисы: " + ((peripheral.services ?? []).map(\.uuid.uuidString).joined(separator: ", "))
+             + (error.map { " (ошибка: \($0.localizedDescription))" } ?? ""))
         let services = (peripheral.services ?? []).filter { !Self.standardServices.contains($0.uuid) }
         guard !services.isEmpty else {
             bluetoothProblem = "У адаптера нет канала данных Bluetooth LE"
@@ -362,6 +511,8 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard peripheral === self.peripheral, notifyCharacteristic == nil else { return }
+        note("\(service.uuid.uuidString): " + (service.characteristics ?? [])
+            .map { "\($0.uuid.uuidString) [\(Self.describe($0.properties))]" }.joined(separator: ", "))
         pendingServices -= 1
         // Ждём все сервисы, затем берём лучший: сначала известные адаптерам, потом любой подходящий.
         guard pendingServices <= 0 else { return }
@@ -377,6 +528,7 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
             if let notify, let write {
                 notifyCharacteristic = notify
                 writeCharacteristic = write
+                note("Канал данных: чтение \(notify.uuid.uuidString), запись \(write.uuid.uuidString)")
                 peripheral.setNotifyValue(true, for: notify)
                 return
             }
@@ -388,6 +540,7 @@ final class OBDLink: NSObject, ObservableObject, CBCentralManagerDelegate, CBPer
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral === self.peripheral, characteristic === notifyCharacteristic, state == .preparing else { return }
         guard error == nil, characteristic.isNotifying else {
+            note("Подписка на данные не включилась" + (error.map { ": \($0.localizedDescription)" } ?? ""))
             bluetoothProblem = "Адаптер не включил передачу данных"
             central?.cancelPeripheralConnection(peripheral)
             return

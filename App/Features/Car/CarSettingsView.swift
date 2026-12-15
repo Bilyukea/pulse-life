@@ -61,6 +61,7 @@ struct CarSettingsView: View {
             fuelSection
             shortcutSection
             if link.isReady { consoleSection }
+            if isPaired || !link.log.isEmpty { diagnosticsSection }
         }
         .navigationTitle("Машина")
         .navigationBarTitleDisplayMode(.inline)
@@ -86,6 +87,9 @@ struct CarSettingsView: View {
                 if !link.adapterVersion.isEmpty {
                     LabeledContent("Версия", value: link.adapterVersion)
                 }
+                if enabled && link.state != .ready {
+                    Button("Переподключить") { link.reconnect() }
+                }
                 Button("Забыть адаптер", role: .destructive) { showForget = true }
             } else {
                 Button {
@@ -106,11 +110,21 @@ struct CarSettingsView: View {
                         enabled = true
                         service.activate()
                     } label: {
-                        HStack {
-                            Text(candidate.name)
-                                .fontWeight(OBDLink.looksLikeOBD(candidate.name) ? .semibold : .regular)
-                            Spacer()
-                            Text("\(candidate.rssi) дБм").font(.caption).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(candidate.name)
+                                    .fontWeight(OBDLink.looksLikeOBD(candidate.name) ? .semibold : .regular)
+                                Spacer()
+                                Text("\(candidate.rssi) дБм").font(.caption).foregroundStyle(.secondary)
+                            }
+                            if candidate.connectable == false {
+                                Text("не принимает подключения — скорее всего, занят другим приложением")
+                                    .font(.caption).foregroundStyle(.orange)
+                            }
+                            if !candidate.services.isEmpty {
+                                Text(candidate.services.joined(separator: ", "))
+                                    .font(.caption2.monospaced()).foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .foregroundStyle(.primary)
@@ -316,6 +330,28 @@ struct CarSettingsView: View {
             Text("Команды → Автоматизация → Bluetooth → выберите магнитолу машины → «При подключении» → действие Pulse Life «Начать поездку» → «Запускать сразу». Тогда телефон сам подтолкнёт журнал каждый раз, когда соединится с машиной.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: - Диагностика
+
+    @ViewBuilder
+    private var diagnosticsSection: some View {
+        Section {
+            if link.log.isEmpty {
+                Text("Пока пусто").foregroundStyle(.secondary)
+            } else {
+                Button("Скопировать журнал") {
+                    UIPasteboard.general.string = link.log.reversed().joined(separator: "\n")
+                }
+                ForEach(Array(link.log.prefix(30).enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.caption2.monospaced()).textSelection(.enabled)
+                }
+            }
+        } header: {
+            Text("Журнал связи")
+        } footer: {
+            Text("Шаги подключения к адаптеру, свежие сверху. Если связь не устанавливается, скопируйте журнал и пришлите его.")
         }
     }
 
