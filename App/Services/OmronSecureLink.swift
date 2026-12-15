@@ -203,11 +203,16 @@ enum OmronLinkError: LocalizedError {
     /// Тонометр не ответил вовремя — такой шаг можно повторить.
     case timeout(String)
     case failed(String)
+    /// Тонометр ответил на чтение кодом отказа вместо данных: связь в порядке, но этот адрес он не отдаёт.
+    /// Так он отвечает на чтение ещё не записанных ячеек памяти.
+    case refused(address: Int, code: UInt8)
 
     var errorDescription: String? {
         switch self {
         case .timeout(let step): return "Тонометр не ответил (\(step))"
         case .failed(let text): return text
+        case .refused(let address, let code):
+            return "Тонометр отказал в чтении памяти \(String(format: "%04X", address)) (код \(String(format: "%02X", code)))"
         }
     }
 }
@@ -816,8 +821,15 @@ final class OmronSecureClient: NSObject, CBCentralManagerDelegate, CBPeripheralD
         request += [0x00, checksum(request)]
         let frame = try await command(peripheral, request)
         let length = Int(frame[5])
-        guard frame[1] == 0x81, frame[2] == 0x00, length == size, frame.count >= length + 8 else {
-            throw OmronLinkError.failed("Тонометр не отдал блок памяти \(String(format: "%04X", address))")
+        guard frame[1] == 0x81, frame[2] == 0x00 else {
+            throw OmronLinkError.failed("Неожиданный ответ тонометра на чтение памяти \(String(format: "%04X", address))")
+        }
+        // Короткий ответ с ненулевым кодом вместо данных — отказ, а не сбой связи.
+        if frame.count == 8, frame[6] != 0 {
+            throw OmronLinkError.refused(address: address, code: frame[6])
+        }
+        guard length == size, frame.count >= length + 8 else {
+            throw OmronLinkError.failed("Тонометр отдал блок памяти \(String(format: "%04X", address)) не целиком (\(length) из \(size) байт)")
         }
         return Array(frame[6..<(6 + length)])
     }
@@ -877,9 +889,29 @@ final class OmronSecureClient: NSObject, CBCentralManagerDelegate, CBPeripheralD
         var raw: [UInt8] = []
         do {
             let total = Self.recordCount * Self.recordSize
-            while raw.count < total {
+            var refused = false
+            while raw.count < total, !refused {
                 let size = min(Self.blockSize, total - raw.count)
-                raw += try await readBlock(peripheral, address: Self.recordsAddress + raw.count, size: size)
+                do {
+                    raw += try await readBlock(peripheral, address: Self.recordsAddress + raw.count, size: size)
+                } catch OmronLinkError.refused {
+                    refused = true
+                }
+            }
+            if refused {
+                // Блок задел ещё не записанные ячейки. Дочитываем по одной ячейке, пока тонометр их отдаёт:
+                // первый отказ или пустая ячейка — конец записанных замеров.
+                raw.removeLast(raw.count % Self.recordSize)
+                while raw.count < total {
+                    do {
+                        let slot = try await readBlock(peripheral, address: Self.recordsAddress + raw.count,
+                                                       size: Self.recordSize)
+                        if slot.allSatisfy({ $0 == 0xFF }) { break }
+                        raw += slot
+                    } catch OmronLinkError.refused {
+                        break
+                    }
+                }
             }
         } catch {
             _ = try? await closeMemory(peripheral, failed: true)
