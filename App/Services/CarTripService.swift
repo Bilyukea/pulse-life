@@ -757,6 +757,96 @@ final class CarTripService: NSObject, ObservableObject, CLLocationManagerDelegat
         }
     }
 
+    // MARK: - Сон и пробуждение адаптера
+
+    /// Чип адаптера: от него зависит, можно ли настроить пробуждение при пуске двигателя.
+    enum AdapterChip: Equatable {
+        /// Чип STN (OBDLink, часть vLinker): сон и пробуждение по напряжению настраиваются.
+        case stn(String)
+        /// Настоящий ELM327 v2.x: сон настраивается программируемыми параметрами.
+        case elm2(String)
+        /// Копия ELM327 (обычно «v1.5»): сном управляет отдельный контроллер, командами не настроить.
+        case clone(String)
+        case unknown
+    }
+
+    struct WakeReport {
+        var chip: AdapterChip = .unknown
+        /// Напряжение бортсети сейчас, В.
+        var voltage: Double?
+        /// Ответы адаптера, по строке на команду.
+        var lines: [String] = []
+    }
+
+    @Published private(set) var wakeReport: WakeReport?
+    @Published private(set) var isConfiguringWake = false
+
+    /// Определить чип адаптера и напряжение бортсети.
+    func identifyAdapter() {
+        guard link.isReady, !isConfiguringWake else { return }
+        isConfiguringWake = true
+        let commands = ["ATI", "AT@1", "STI", "STDI", "ATRV"]
+        link.sendSequence(commands, timeout: 3) { [weak self] responses in
+            guard let self else { return }
+            var report = WakeReport()
+            let texts = responses.map { ($0.map(OBDMath.clean) ?? "").replacingOccurrences(of: "\n", with: " ") }
+            for (command, text) in zip(commands, texts) {
+                report.lines.append("\(command) → \(text.isEmpty ? "нет ответа" : text)")
+            }
+            let ati = texts[0], sti = texts[2]
+            if sti.contains("STN") {
+                report.chip = .stn(sti)
+            } else if let range = ati.range(of: "V2.") {
+                report.chip = .elm2(String(ati[range.lowerBound...]))
+            } else if ati.contains("ELM") {
+                report.chip = .clone(ati)
+            }
+            let volts = texts[4].replacingOccurrences(of: "V", with: "")
+            report.voltage = Double(volts)
+            self.wakeReport = report
+            self.isConfiguringWake = false
+        }
+    }
+
+    /// Чип STN: засыпать после остановки двигателя, просыпаться при пуске.
+    ///
+    /// Пуск двигателя поднимает напряжение бортсети с ~12,4–12,7 В до 13,5–14,4 В (заряжает генератор).
+    /// Пробуждение: напряжение выше 13,2 В или скачок вверх на 0,2 В за секунду.
+    /// Сон: напряжение ниже 13,0 В дольше 5 минут (двигатель заглушён). Сон по молчанию связи выключен,
+    /// чтобы адаптер не засыпал посреди поездки. Порядок — как требует описание STN: сначала пробуждение,
+    /// потом сон; затем проверка и перезапуск, чтобы настройки вступили в силу.
+    func configureWakeOnEngine() {
+        guard link.isReady, !isConfiguringWake, case .stn = wakeReport?.chip else { return }
+        isConfiguringWake = true
+        let commands = [
+            "STSLVLW >13.20, 1",
+            "STSLVGW +0.20, 1000",
+            "STSLVG on",
+            "STSLVLS <13.00, 300",
+            "STSLU off, on",
+            "STSLVL on, on",
+            "STSLCS",
+        ]
+        link.sendSequence(commands, timeout: 3) { [weak self] responses in
+            guard let self else { return }
+            var report = self.wakeReport ?? WakeReport()
+            report.lines = zip(commands, responses).map { command, response in
+                let text = (response.map(OBDMath.clean) ?? "").replacingOccurrences(of: "\n", with: " · ")
+                return "\(command) → \(text.isEmpty ? "нет ответа" : text)"
+            }
+            let check = responses.last.flatMap { $0 } ?? ""
+            if check.contains("!") {
+                report.lines.append("В проверке есть «!» — какой-то порог не принят, пробуждение может не сработать.")
+            } else {
+                report.lines.append("Готово. Адаптер перезапускается, чтобы настройки вступили в силу.")
+            }
+            self.wakeReport = report
+            self.isConfiguringWake = false
+            // Перезапуск адаптера; связь восстановится сама.
+            self.link.send("ATZ", timeout: 5) { _ in }
+        }
+    }
+
     // MARK: - GPS
 
     private func startLocation() {

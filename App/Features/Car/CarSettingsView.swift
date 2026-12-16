@@ -60,6 +60,7 @@ struct CarSettingsView: View {
             odometerSection
             fuelSection
             shortcutSection
+            if link.isReady || service.wakeReport != nil { wakeSection }
             if link.isReady { consoleSection }
             if isPaired || !link.log.isEmpty { diagnosticsSection }
         }
@@ -352,6 +353,67 @@ struct CarSettingsView: View {
             Text("Журнал связи")
         } footer: {
             Text("Шаги подключения к адаптеру, свежие сверху. Если связь не устанавливается, скопируйте журнал и пришлите его.")
+        }
+    }
+
+    // MARK: - Пробуждение
+
+    @ViewBuilder
+    private var wakeSection: some View {
+        Section {
+            Button {
+                service.identifyAdapter()
+            } label: {
+                HStack {
+                    Text("Определить чип адаптера")
+                    Spacer()
+                    if service.isConfiguringWake { ProgressView() }
+                }
+            }
+            .disabled(!link.isReady || service.isConfiguringWake)
+
+            if let report = service.wakeReport {
+                LabeledContent("Чип", value: chipTitle(report.chip))
+                if let volts = report.voltage {
+                    LabeledContent("Напряжение сейчас", value: "\(volts.formatted(.number.precision(.fractionLength(1)))) В")
+                }
+                Text(chipAdvice(report.chip))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if case .stn = report.chip {
+                    Button("Настроить пробуждение при пуске двигателя") { service.configureWakeOnEngine() }
+                        .disabled(!link.isReady || service.isConfiguringWake)
+                }
+                ForEach(Array(report.lines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.caption2.monospaced()).textSelection(.enabled)
+                }
+            }
+        } header: {
+            Text("Сон и пробуждение адаптера")
+        } footer: {
+            Text("Делать при включённом зажигании. Пуск двигателя поднимает напряжение бортсети примерно с 12,5 до 13,5–14,4 В — по этому скачку адаптер может просыпаться сам, без кнопки.")
+        }
+    }
+
+    private func chipTitle(_ chip: CarTripService.AdapterChip) -> String {
+        switch chip {
+        case .stn(let name): return name
+        case .elm2(let name): return "ELM327 \(name)"
+        case .clone(let name): return "\(name) (копия)"
+        case .unknown: return "не определён"
+        }
+    }
+
+    private func chipAdvice(_ chip: CarTripService.AdapterChip) -> String {
+        switch chip {
+        case .stn:
+            return "Чип STN умеет засыпать после остановки двигателя и просыпаться при пуске. Нажмите кнопку ниже — приложение запишет настройки в адаптер и перезапустит его."
+        case .elm2:
+            return "Настоящий ELM327 v2: сон настраивается его параметрами, но автоматически приложение этого пока не делает. Скопируйте ответы ниже и пришлите — подберу команды."
+        case .clone:
+            return "Это копия ELM327: сном у неё управляет отдельный контроллер, командами его не перенастроить. Пробуждение при пуске даст только другой адаптер (например, Vgate vLinker MC+ или OBDLink CX). Пока поездки можно писать кнопкой «Начать запись по GPS» на экране приборов."
+        case .unknown:
+            return "Чип не распознан. Скопируйте ответы ниже и пришлите."
         }
     }
 
