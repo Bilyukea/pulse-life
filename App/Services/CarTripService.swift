@@ -816,7 +816,7 @@ final class CarTripService: NSObject, ObservableObject, CLLocationManagerDelegat
     /// чтобы адаптер не засыпал посреди поездки. Порядок — как требует описание STN: сначала пробуждение,
     /// потом сон; затем проверка и перезапуск, чтобы настройки вступили в силу.
     func configureWakeOnEngine() {
-        guard link.isReady, !isConfiguringWake, case .stn = wakeReport?.chip else { return }
+        guard link.isReady, !isConfiguringWake, case .stn? = wakeReport?.chip else { return }
         isConfiguringWake = true
         let commands = [
             "STSLVLW >13.20, 1",
