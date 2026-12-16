@@ -9,7 +9,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.8.3"
+    MARKETING_VERSION: "0.8.4"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: 58LW6TK43C
@@ -40,7 +40,9 @@ targets:
         NSHealthUpdateUsageDescription: Приложение записывает в Здоровье еду, воду, кофеин, тренировки, взвешивания с весов и давление с тонометра.
         NSCameraUsageDescription: Камера нужна для сканирования штрихкодов, этикеток и чеков.
         NSBluetoothAlwaysUsageDescription: Bluetooth нужен, чтобы получать вес и состав тела с весов Xiaomi, давление с тонометра Omron и данные поездки с адаптера OBD2 в машине.
-        NSLocationWhenInUseUsageDescription: Геопозиция нужна, чтобы записывать маршрут поездки на машине в журнал пробегов.
+        NSLocationWhenInUseUsageDescription: Геопозиция нужна, чтобы записывать маршрут поездки на машине в журнал пробегов, искать места рядом и запоминать, где оставлена машина.
+        LSApplicationQueriesSchemes:
+          - comgooglemaps
         NSLocationAlwaysAndWhenInUseUsageDescription: Доступ «Всегда» нужен, чтобы маршрут поездки записывался сам, когда приложение закрыто.
         NSMicrophoneUsageDescription: Микрофон нужен, чтобы надиктовать описание приготовления блюда.
         NSSpeechRecognitionUsageDescription: Распознавание речи превращает надиктованное описание приготовления в текст.

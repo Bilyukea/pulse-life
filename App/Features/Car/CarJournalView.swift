@@ -129,6 +129,11 @@ struct CarJournalView: View {
             } label: {
                 Label("Приборы и живая карта", systemImage: "gauge.with.dots.needle.67percent")
             }
+            NavigationLink {
+                CarPlacesView()
+            } label: {
+                Label("Места, поиск и парковка", systemImage: "mappin.and.ellipse")
+            }
             HStack {
                 Image(systemName: service.isRecording ? "record.circle.fill" : "car")
                     .foregroundStyle(service.isRecording ? Color.red : Color.secondary)

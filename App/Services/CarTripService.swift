@@ -550,6 +550,37 @@ final class CarTripService: NSObject, ObservableObject, CLLocationManagerDelegat
         finishTrip()
     }
 
+    // MARK: - Парковка
+
+    /// Запомнить, что машина оставлена в текущей точке (кнопка «Я припарковался здесь»).
+    func saveParkingHere() {
+        guard let coordinate = liveCoordinate else { return }
+        parkHere(lat: coordinate.latitude, lon: coordinate.longitude, automatic: false, date: Date())
+    }
+
+    /// Новое место парковки; старые храним только последние 20.
+    private func parkHere(lat: Double, lon: Double, automatic: Bool, date: Date) {
+        let uid = UUID().uuidString
+        Task { @MainActor in
+            let context = MainStore.shared.container.mainContext
+            let spot = ParkingSpot(lat: lat, lon: lon, automatic: automatic, date: date)
+            spot.uid = uid
+            context.insert(spot)
+            let all = (try? context.fetch(FetchDescriptor<ParkingSpot>(sortBy: [SortDescriptor(\.date, order: .reverse)]))) ?? []
+            for old in all.dropFirst(20) { context.delete(old) }
+            try? context.save()
+        }
+        resolvePlace(TripPoint(t: 0, lat: lat, lon: lon)) { name in
+            Task { @MainActor in
+                let context = MainStore.shared.container.mainContext
+                let descriptor = FetchDescriptor<ParkingSpot>(predicate: #Predicate { $0.uid == uid })
+                guard let spot = (try? context.fetch(descriptor))?.first else { return }
+                spot.address = name
+                try? context.save()
+            }
+        }
+    }
+
     // MARK: - Ручная запись
 
     /// Начать запись поездки вручную — по GPS, без адаптера (если адаптер на связи, его данные тоже пишутся).
@@ -616,6 +647,10 @@ final class CarTripService: NSObject, ObservableObject, CLLocationManagerDelegat
             if wantsNotice {
                 Self.notify(km: trip.distanceKm, duration: trip.duration, liters: trip.fuel(factor: correction), uid: uid)
             }
+        }
+        // Конец поездки — место парковки.
+        if let last = finished.track.last {
+            parkHere(lat: last.lat, lon: last.lon, automatic: true, date: finished.lastAlive)
         }
         resolvePlace(track.first) { name in Self.update(uid: uid) { $0.startPlace = name } }
         resolvePlace(track.last) { name in Self.update(uid: uid) { $0.endPlace = name } }
