@@ -84,7 +84,7 @@ struct TripMapView: View {
             if showsUser { UserAnnotation() }
         }
         .mapControls {
-            MapCompassView()
+            MapCompass()
             MapScaleView()
             if showsUser { MapUserLocationButton() }
         }
