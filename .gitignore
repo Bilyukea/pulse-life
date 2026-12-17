@@ -1,5 +1,4 @@
 # Проект генерируется XcodeGen из project.yml
-*.xcodeproj
 build/
 DerivedData/
 Payload/
@@ -7,4 +6,3 @@ Payload/
 build.log
 .DS_Store
 xcuserdata/
-Config/
